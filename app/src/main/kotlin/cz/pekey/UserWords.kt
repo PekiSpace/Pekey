@@ -35,6 +35,11 @@ class UserWords private constructor(ctx: Context) {
     var version = 0
         private set
 
+    /** Zvyšuje se při změně četností; gesta podle něj přestaví osobní index. */
+    @Volatile
+    var usageVersion = 0
+        private set
+
     init {
         load()
         loadUsage()
@@ -99,6 +104,7 @@ class UserWords private constructor(ctx: Context) {
         if (w.length < MIN_LEN || w.length > MAX_LEN || !w.all { it.isLetter() || it == '\'' || it == '-' }) return
         val k = "$lang\t$w"
         usage[k] = (usage[k] ?: 0) + 1
+        usageVersion++
         if (usage.size > MAX_USAGE) {
             val drop = usage.entries.sortedBy { it.value }.take(usage.size - MAX_USAGE).map { it.key }
             drop.forEach { usage.remove(it) }
@@ -108,6 +114,37 @@ class UserWords private constructor(ctx: Context) {
 
     @Synchronized
     fun usageOf(word: String, lang: String): Int = usage["$lang\t${word.lowercase()}"] ?: 0
+
+    /**
+     * Slova (i ze slovníku), která často píšeš a začínají na [prefix]; bez ohledu
+     * na velikost písmen a diakritiku („protoze“ → „protože“). Od nejčastějšího.
+     */
+    @Synchronized
+    fun frequent(prefix: String, lang: String, limit: Int, minCount: Int): List<String> {
+        if (prefix.isEmpty()) return emptyList()
+        val p = fold(prefix)
+        val head = "$lang\t"
+        return usage.entries.asSequence()
+            .filter { it.value >= minCount && it.key.startsWith(head) }
+            .map { it.key.substring(head.length) to it.value }
+            .filter { it.first.length > prefix.length - 1 && fold(it.first).startsWith(p) }
+            .sortedByDescending { it.second }
+            .take(limit)
+            .map { it.first }
+            .toList()
+    }
+
+    /** Nejčastěji psaná slova jazyka s počtem použití (osobní slovník pro gesta). */
+    @Synchronized
+    fun frequentWords(lang: String, limit: Int, minCount: Int): List<Pair<String, Int>> {
+        val head = "$lang\t"
+        return usage.entries.asSequence()
+            .filter { it.value >= minCount && it.key.startsWith(head) }
+            .sortedByDescending { it.value }
+            .take(limit)
+            .map { it.key.substring(head.length) to it.value }
+            .toList()
+    }
 
     private fun scheduleUsageSave() {
         if (usageSavePending) return
@@ -261,6 +298,7 @@ class UserWords private constructor(ctx: Context) {
                 }
             }
         }
+        usageVersion++
         scheduleUsageSave()
         changed()
         return words
@@ -271,6 +309,7 @@ class UserWords private constructor(ctx: Context) {
         entries.clear()
         usage.clear()
         pairs.clear()
+        usageVersion++
         scheduleUsageSave()
         changed()
     }

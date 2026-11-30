@@ -58,6 +58,7 @@ class GestureEngine(private val ctx: Context) {
     private var userIndex: Index? = null
     private var userLang = ""
     private var userVersion = -1
+    private var usageVersion = -1
 
     fun setGeometry(g: KeyGeometry) {
         worker.execute {
@@ -65,6 +66,7 @@ class GestureEngine(private val ctx: Context) {
             indices.clear()
             userIndex = null
             userVersion = -1
+            usageVersion = -1
         }
     }
 
@@ -141,19 +143,35 @@ class GestureEngine(private val ctx: Context) {
         return Index(lang, list, g).also { indices[key] = it }
     }
 
+    /**
+     * Osobní index: naučená slova a slova (i ze slovníku), která často píšeš.
+     * Dostanou vyšší četnost než ve slovníku, takže je gesto najde, i když je slovník
+     * má nízko (jako osobní jazykový model v Gboardu). Při shodě vyhraje lepší skóre.
+     */
     private fun userIndexFor(lang: String): Index? {
         val g = geometry ?: return null
         val v = userWords.version
-        if (userLang == lang && userVersion == v) return userIndex
+        val u = userWords.usageVersion
+        if (userLang == lang && userVersion == v && usageVersion == u) return userIndex
         userLang = lang
         userVersion = v
-        val learned = userWords.learned(lang)
-        userIndex = if (learned.isEmpty()) {
+        usageVersion = u
+        val freqs = LinkedHashMap<String, Pair<String, Int>>()
+        for ((w, n) in userWords.learned(lang)) {
+            freqs[w.lowercase()] = w to (USER_FREQ_BASE + USER_FREQ_STEP * n).coerceAtMost(255)
+        }
+        for ((w, n) in userWords.frequentWords(lang, PERSONAL_MAX, PERSONAL_MIN_USES)) {
+            val f = (PERSONAL_FREQ_BASE + PERSONAL_FREQ_LOG * ln(1.0 + n)).toInt().coerceAtMost(255)
+            val old = freqs[w.lowercase()]
+            if (old == null || old.second < f) freqs[w.lowercase()] = (old?.first ?: w) to f
+        }
+        userIndex = if (freqs.isEmpty()) {
             null
         } else {
+            val items = freqs.values.toList()
             val list = DictReader.WordList(
-                Array(learned.size) { learned[it].first },
-                IntArray(learned.size) { (USER_FREQ_BASE + USER_FREQ_STEP * learned[it].second).coerceAtMost(255) }
+                Array(items.size) { items[it].first },
+                IntArray(items.size) { items[it].second }
             )
             Index(lang, list, g)
         }
@@ -490,6 +508,12 @@ class GestureEngine(private val ctx: Context) {
         /** Četnost naučeného slova pro gesta: základ + krok za každé použití (max. 255). */
         const val USER_FREQ_BASE = 150
         const val USER_FREQ_STEP = 15
+
+        /** Často psaná slova: od kolika použití, kolik nejvíc a jejich četnost pro gesta. */
+        const val PERSONAL_MIN_USES = 2
+        const val PERSONAL_MAX = 3000
+        const val PERSONAL_FREQ_BASE = 150.0
+        const val PERSONAL_FREQ_LOG = 28.0
 
         /** Počet bodů, na které se převzorkuje každá dráha. */
         const val SAMPLES = 100

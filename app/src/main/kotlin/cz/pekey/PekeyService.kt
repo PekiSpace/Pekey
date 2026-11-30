@@ -129,6 +129,7 @@ class PekeyService : InputMethodService() {
         v.pinnedClips = pinned.toSet()
         v.clipItems = pinned.toList() + clips.filter { it !in pinned }
         v.onGesture = { xs, ys, ts, n -> onGesture(xs, ys, ts, n) }
+        v.onGestureMove = { xs, ys, n -> onGestureMove(xs, ys, n) }
         v.onOneHand = { mode -> Prefs.of(this).edit().putString(Prefs.ONE_HAND, mode).apply() }
         v.onIncognito = { toggleIncognito() }
         v.hardKeyboard = hardKeyboardOn()
@@ -879,9 +880,6 @@ class PekeyService : InputMethodService() {
         if (!suggestionsOn || !predictOn || composing.isNotEmpty() || flashing) return
         val ic = currentInputConnection ?: return
         val context = wordContext(ic)
-        // nejdřív slova, která po předchozím slově píšeš ty, pak slovník
-        // tvoje dvojice mají přednost, až když jsi je napsal aspoň dvakrát
-        val own = userWords.nextFor(context.prevWord, langKey(), 3, OWN_PAIR_MIN)
         val list = ArrayList<String>(3)
         // čerstvě zkopírovaný text první (do minuty od zkopírování)
         clipChip = recentClip?.takeIf {
@@ -895,12 +893,35 @@ class PekeyService : InputMethodService() {
             suggester.isKnown(context.prevWord, second, true) == true
         ) second else currentLanguage()
         // v adrese a e-mailu jen schránka, žádné předpovídání dalšího slova
-        for (w in if (addressField) emptyList() else own + suggester.predict(predLang, context, 3)) {
+        val candidates = if (addressField) emptyList() else rankPredictions(context, predLang)
+        for (w in candidates) {
             if (list.size < 3 && list.none { it.equals(w, ignoreCase = true) }) list.add(w)
         }
         v.suggestions = list
         v.more = emptyList()
         predicting = list.isNotEmpty()
+    }
+
+    /**
+     * Předpověď dalšího slova: slovník a tvoje dvojice „předchozí slovo → slovo“
+     * v jednom pořadí. Dvojici, kterou píšeš často, dá dopředu; jednou napsaná
+     * dvojice jen poskočí. Slova, která píšeš často, dostanou malé zvýhodnění.
+     */
+    private fun rankPredictions(context: Suggester.WordContext, predLang: String?): List<String> {
+        val lang = langKey()
+        val fromDict = suggester.predict(predLang, context, PREDICT_CANDIDATES)
+        val own = userWords.nextFor(context.prevWord, lang, PREDICT_CANDIDATES)
+            .map { if (context.sentenceStart) it.replaceFirstChar { c -> c.uppercase() } else it }
+        val all = (fromDict + own).distinctBy { it.lowercase() }
+        return all.map { w ->
+            val i = fromDict.indexOfFirst { it.equals(w, ignoreCase = true) }
+            var score = if (i >= 0) -i * PREDICT_RANK_STEP else PREDICT_OWN_BASE
+            val paired = userWords.pairCount(context.prevWord, w, lang)
+            if (paired > 0) score += PREDICT_PAIR_BONUS + PREDICT_PAIR_LOG * Math.log(paired.toDouble())
+            val used = userWords.usageOf(w, lang)
+            if (used > 0) score += minOf(PREDICT_USAGE_MAX, PREDICT_USAGE_WEIGHT * Math.log(1.0 + used))
+            w to score
+        }.sortedByDescending { it.second }.map { it.first }
     }
 
     // ---- automatická oprava ----
@@ -942,12 +963,10 @@ class PekeyService : InputMethodService() {
         if (!learnOn || !suggestionsOn || composing.isEmpty()) return
         if (!composingIntact(ic)) return
         val word = composing.toString()
-        // četnost jen u slov napsaných ťukáním; nepřepsaná slova z gest by
-        // posilovala i chybně rozpoznaná slova (Dneška místo Dneska)
-        if (!gestureWord) {
-            userWords.use(word, langKey())
-            userWords.usePair(wordContext(ic).prevWord, word, langKey())
-        }
+        // četnost i u slov z gest (jako Gboard): slovo, které jsi nechal a psal dál,
+        // je to, co jsi chtěl. Smazané nebo nahrazené návrhem se sem nedostane.
+        userWords.use(word, langKey())
+        userWords.usePair(wordContext(ic).prevWord, word, langKey())
         userWords.record(word, langKey(), knownAny(word))
     }
 
@@ -996,7 +1015,7 @@ class PekeyService : InputMethodService() {
             if (list.size < 3 && list.none { it.equals(s, ignoreCase = true) }) list.add(s)
         }
         // pořadí slovníku doladí to, co píšeš ty (častá slova, tvoje dvojice slov)
-        val ranked = rerankTyped(analysis.words, context)
+        val ranked = rerankTyped(analysis.words, typed, context)
         // oprava uprostřed, pak nejčastější naučené slovo, slovník a zbytek naučených
         correction?.let { add(it) }
         own.firstOrNull()?.let { add(it) }
@@ -1142,8 +1161,34 @@ class PekeyService : InputMethodService() {
         if (midWordEnd >= 0) resetComposing()
         autoSpace = false
         val capitalize = shift
+        previewGen++
         gestures.recognize(xs, ys, count, currentLanguage(), GESTURE_CANDIDATES, secondLang()) { result ->
             applyGesture(result, capitalize)
+        }
+    }
+
+    /** Náhled během tahu: číslo tahu (starý výsledek se zahodí) a jestli se ještě počítá. */
+    private var previewGen = 0
+    private var previewBusy = false
+
+    /** Kontext pro gesto: předchozí slovo je i to, které je ještě rozepsané (předchozí gesto). */
+    private fun gestureContext(ic: InputConnection): Suggester.WordContext =
+        if (composing.isNotEmpty()) Suggester.WordContext(composing.toString(), false) else wordContext(ic)
+
+    /** Plovoucí náhled slova během tahu (jako Gboard); počítá se jen jeden naráz. */
+    private fun onGestureMove(xs: FloatArray, ys: FloatArray, count: Int) {
+        if (!suggestionsOn || previewBusy || count < 3) return
+        previewBusy = true
+        val gen = previewGen
+        val capitalize = shift
+        gestures.recognize(xs, ys, count, currentLanguage(), GESTURE_CANDIDATES, secondLang()) { result ->
+            previewBusy = false
+            if (gen != previewGen) return@recognize
+            val ic = currentInputConnection
+            val w = if (result.words.isEmpty()) "" else {
+                (if (ic != null) rerankGesture(result, gestureContext(ic)) else result.words).first()
+            }
+            view?.gesturePreview = if (capitalize) w.replaceFirstChar { it.uppercase() } else w
         }
     }
 
@@ -1211,11 +1256,16 @@ class PekeyService : InputMethodService() {
      * slovo → slovo“ nejvýš [TYPED_PAIR_MAX]. Slovo tak poskočí o pár míst, ne na úkor
      * návrhu, který sedí mnohem líp.
      */
-    private fun rerankTyped(words: List<String>, context: Suggester.WordContext): List<String> {
-        if (words.size < 2) return words
+    private fun rerankTyped(words: List<String>, typed: String, context: Suggester.WordContext): List<String> {
         val lang = langKey()
-        return words.mapIndexed { i, w ->
-            var score = -i.toDouble()
+        // slova, která často píšeš a slovník je k téhle předponě nevrátil (má jich moc)
+        val extra = userWords.frequent(typed, lang, TYPED_PERSONAL_MAX, TYPED_PERSONAL_MIN)
+            .map { caseLike(typed, it) }
+            .filter { w -> !w.equals(typed, ignoreCase = true) && words.none { it.equals(w, ignoreCase = true) } }
+        val all = words + extra
+        if (all.size < 2) return all
+        return all.mapIndexed { i, w ->
+            var score = if (i < words.size) -i * TYPED_RANK_STEP else TYPED_PERSONAL_BASE
             val used = userWords.usageOf(w, lang)
             if (used > 0) score += minOf(TYPED_USAGE_MAX, TYPED_USAGE_WEIGHT * Math.log(1.0 + used))
             val paired = userWords.pairCount(context.prevWord, w, lang)
@@ -1648,21 +1698,35 @@ class PekeyService : InputMethodService() {
         const val GESTURE_CANDIDATES = 8
 
         /** Bonus gesta za slova, která často píšeš: WEIGHT × ln(1 + počet), nejvýš MAX. */
-        const val USAGE_WEIGHT = 0.3
-        const val USAGE_BONUS_MAX = 1.0
+        const val USAGE_WEIGHT = 0.4
+        const val USAGE_BONUS_MAX = 1.5
 
         /** Bonus gesta za vlastní dvojici slov: BONUS + ln(počet), nejvýš MAX. */
         const val PAIR_BONUS = 2.5
         const val PAIR_BONUS_MAX = 4.0
 
         /** Přeřazení návrhů při psaní (body = místa v pořadí slovníku). */
-        const val TYPED_USAGE_WEIGHT = 0.5
-        const val TYPED_USAGE_MAX = 1.5
+        const val TYPED_USAGE_WEIGHT = 0.9
+        const val TYPED_USAGE_MAX = 3.5
+
+        /** Body za jedno místo v pořadí slovníku (psaní ťukáním). */
+        const val TYPED_RANK_STEP = 0.6
+
+        /** Často psaná slova mimo výsledky slovníku: od kolika použití, kolik, výchozí skóre. */
+        const val TYPED_PERSONAL_MIN = 3
+        const val TYPED_PERSONAL_MAX = 5
+        const val TYPED_PERSONAL_BASE = -3.0
+
+        /** Předpověď dalšího slova: kandidáti a váhy (viz rankPredictions). */
+        const val PREDICT_CANDIDATES = 8
+        const val PREDICT_RANK_STEP = 0.6
+        const val PREDICT_OWN_BASE = -4.0
+        const val PREDICT_PAIR_BONUS = 1.5
+        const val PREDICT_PAIR_LOG = 1.2
+        const val PREDICT_USAGE_WEIGHT = 0.3
+        const val PREDICT_USAGE_MAX = 1.0
         const val TYPED_PAIR_BONUS = 2.0
         const val TYPED_PAIR_MAX = 3.5
-
-        /** Kolikrát musíš dvojici slov napsat, než se v předpovědi nabídne před slovníkem. */
-        const val OWN_PAIR_MIN = 2
 
         /** Nejvíc návrhů v rozbalovacím panelu (⌄). */
         const val MAX_MORE = 15

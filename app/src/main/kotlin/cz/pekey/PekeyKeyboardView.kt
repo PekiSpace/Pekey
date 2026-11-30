@@ -248,6 +248,18 @@ class PekeyKeyboardView(
     /** Dokončené gesto: souřadnice bodů, časy v ms od začátku tahu a počet bodů. */
     var onGesture: ((FloatArray, FloatArray, IntArray, Int) -> Unit)? = null
 
+    /** Během tahu (nejvýš jednou za [GLIDE_PREVIEW_MS]): body dosavadní dráhy pro náhled slova. */
+    var onGestureMove: ((FloatArray, FloatArray, Int) -> Unit)? = null
+
+    /** Slovo v plovoucím okénku nad prstem během tahu; prázdné = nic. */
+    var gesturePreview: String = ""
+        set(value) {
+            if (field == value) return
+            field = value
+            if (gliding) invalidate()
+        }
+    private var lastPreviewAt = 0L
+
     private class Cell(val key: Key, val label: String, val weight: Float, val rect: RectF = RectF())
 
     private val d = resources.displayMetrics.density
@@ -1773,6 +1785,7 @@ class PekeyKeyboardView(
         }
         if (gliding && glideCount > 1) {
             drawTrail(canvas, glideX, glideY, glideT, glideCount, glideStart, false)
+            drawGlidePreview(canvas)
         } else if (fadeCount > 1) {
             drawTrail(canvas, fadeX, fadeY, fadeT, fadeCount, fadeBase, true)
         }
@@ -2263,7 +2276,13 @@ class PekeyKeyboardView(
                 pressed = null
             }
         }
-        if (gliding) invalidate()
+        if (gliding) {
+            if (e.eventTime - lastPreviewAt >= GLIDE_PREVIEW_MS) {
+                lastPreviewAt = e.eventTime
+                onGestureMove?.invoke(glideX, glideY, glideCount)
+            }
+            invalidate()
+        }
     }
 
     private fun glideStartDistance(): Float {
@@ -2324,6 +2343,33 @@ class PekeyKeyboardView(
         glideArmed = false
         gliding = false
         glideCount = 0
+        gesturePreview = ""
+        lastPreviewAt = 0L
+    }
+
+    private val glidePreviewText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER; textSize = 20 * d
+    }
+    private val glidePreviewRect = RectF()
+
+    /** Plovoucí okénko se slovem nad prstem (jako Gboard), drží se uvnitř klávesnice. */
+    private fun drawGlidePreview(canvas: Canvas) {
+        val word = gesturePreview
+        if (word.isEmpty() || glideCount < 1) return
+        glidePreviewText.color = previewText.color
+        glidePreviewText.typeface = text.typeface
+        val padH = 14 * d
+        val h = 40 * d
+        val w = glidePreviewText.measureText(word) + 2 * padH
+        val fx = glideX[glideCount - 1]
+        val fy = glideY[glideCount - 1]
+        val left = (fx - w / 2).coerceIn(4 * d, maxOf(4 * d, width - w - 4 * d))
+        // nad prstem, aby ho nezakrýval; u horního okraje pod lištu
+        val top = (fy - rowH * 1.25f - h).coerceAtLeast(2 * d)
+        glidePreviewRect.set(left, top, left + w, top + h)
+        canvas.drawRoundRect(glidePreviewRect, h / 2, h / 2, popupBg)
+        val ty = glidePreviewRect.centerY() - (glidePreviewText.descent() + glidePreviewText.ascent()) / 2
+        canvas.drawText(word, glidePreviewRect.centerX(), ty, glidePreviewText)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -2437,6 +2483,9 @@ class PekeyKeyboardView(
         const val INCOGNITO_MARK = "🕶"
 
         const val MAX_GLIDE_POINTS = 4096
+
+        /** Jak často se během tahu přepočítá plovoucí náhled slova. */
+        const val GLIDE_PREVIEW_MS = 90L
 
         /** Výchozí výška řady kláves (100 %). */
         const val BASE_ROW_DP = 46f
