@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Jen ladicí build: obrazovka s poli pro testy klávesnice v emulátoru (.github/test). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".TestFieldsActivity"
+            android:exported="true"
+            android:label="Pekey test"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+    </application>
+</manifest>

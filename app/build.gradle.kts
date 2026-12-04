@@ -21,7 +21,11 @@ android {
         targetSdk = 36
         versionCode = pekeyVersionCode
         versionName = pekeyVersionName
-        ndk { abiFilters += "arm64-v8a" }
+        ndk {
+            abiFilters += "arm64-v8a"
+            // testy v emulátoru na GitHubu (x86_64): ./gradlew -Ptestabi=x86_64
+            (project.findProperty("testabi") as String?)?.let { abiFilters += it }
+        }
     }
 
     // Ladicí klíč pro buildy v CoGo; vydání na GitHubu podepisuje tajný klíč (Secrets v repu).

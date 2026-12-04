@@ -1750,6 +1750,38 @@ class PekeyKeyboardView(
         }
     }
 
+    // ---- jen ladicí build: poloha kláves pro testy v emulátoru (.github/test) ----
+    private var debugKeysSig = ""
+
+    /** Zapíše středy kláves a návrhů (souřadnice displeje) do cache/pekey_keys.txt. */
+    private fun debugDumpKeys() {
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        val sb = StringBuilder()
+        rows.flatten().forEach { c ->
+            val name = when (val k = c.key) {
+                is Key.Char -> "C:" + k.label
+                else -> "K:" + k.toString()
+            }
+            sb.append(name).append('\t').append((loc[0] + c.rect.centerX()).toInt())
+                .append('\t').append((loc[1] + c.rect.centerY()).toInt()).append('\n')
+        }
+        if (voiceState == VoiceState.OFF && !emojiSearch) {
+            suggestions.forEachIndexed { i, w ->
+                val cx = slotsLeft() + i * slotWidth() + slotWidth() / 2
+                sb.append("S:").append(w).append('\t').append((loc[0] + cx).toInt())
+                    .append('\t').append((loc[1] + stripH / 2).toInt()).append('\n')
+            }
+        }
+        val sig = sb.toString()
+        if (sig == debugKeysSig) return
+        debugKeysSig = sig
+        try {
+            java.io.File(context.cacheDir, "pekey_keys.txt").writeText(sig)
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         canvas.drawPaint(bg)
         if (emoji) {
@@ -1772,6 +1804,7 @@ class PekeyKeyboardView(
             return
         }
         drawOneHandPanel(canvas)
+        if (BuildConfig.DEBUG) debugDumpKeys()
         rows.flatten().forEach { cell ->
             val paint = when {
                 cell === pressed -> keyDown

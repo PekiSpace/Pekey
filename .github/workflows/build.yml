@@ -4,7 +4,7 @@ name: Build APK
 on:
   push:
     branches: [main]
-    paths-ignore: ["tools/**", "**.md"]
+    paths-ignore: ["tools/**", "**.md", ".github/test/**", ".github/workflows/test.yml", "app/src/debug/**"]
   workflow_dispatch:
 
 permissions:
