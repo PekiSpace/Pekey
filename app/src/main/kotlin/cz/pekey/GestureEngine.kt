@@ -333,11 +333,13 @@ class GestureEngine(private val ctx: Context) {
                         }
                         // váha četnosti vyladěná simulací gest s šumem (tools/gesta/sim.py)
                         score += FREQ_WEIGHT * ln((list.freqs[id] + 1) / 256.0) - penalty
-                        // konec tahu proti poslední klávese slova: u krátkých slov rozhoduje
-                        // (máš × má, mám × mém); vyladěno v tools/gesta/sim6.py
+                        // začátek a konec tahu proti první a poslední klávese slova: u krátkých
+                        // slov rozhodují (máš × má × na, mám × mém); vyladěno v tools/gesta/sim6.py
+                        val first = letters[id][0]
                         val last = letters[id][letters[id].size - 1]
+                        val ds = dist(path.xs[0], path.ys[0], centerX[first]!!, centerY[first]!!) / (END_STD * keyW)
                         val de = dist(path.lastX(), path.lastY(), centerX[last]!!, centerY[last]!!) / (END_STD * keyW)
-                        score -= 0.5 * de * de * END_WEIGHT
+                        score -= 0.5 * (ds * ds + de * de) * END_WEIGHT
                         val old = scores[id]
                         if (old == null || score > old) scores[id] = score
                     }
@@ -530,7 +532,7 @@ class GestureEngine(private val ctx: Context) {
         val TRIM_KEYS = floatArrayOf(0.5f, 1.0f)
         const val TRIM_PENALTY = 0.5
 
-        /** Konec tahu: odchylka (v šířkách klávesy) a váha proti poslední klávese slova. */
+        /** Začátek/konec tahu: odchylka (v šířkách klávesy) a váha proti první/poslední klávese slova. */
         const val END_STD = 0.5f
         const val END_WEIGHT = 1.0
 

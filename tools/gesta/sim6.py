@@ -87,6 +87,10 @@ def classify(user, p):
                         # koncový bod tahu proti poslední klávese slova
                         de = math.hypot(u[-1][0]-ip[-1][0], u[-1][1]-ip[-1][1]) / (p['es']*KEYW)
                         sc -= 0.5*de*de*p['ew']
+                    if p.get('sw'):
+                        # začátek tahu proti první klávese slova
+                        ds = math.hypot(u[0][0]-ip[0][0], u[0][1]-ip[0][1]) / (p['es']*KEYW)
+                        sc -= 0.5*ds*ds*p['sw']
                     if sc > best.get(w, -1e9): best[w] = sc
     return [w for w, _ in sorted(best.items(), key=lambda x: -x[1])[:3]]
 def gesture(word, noise, over):
@@ -102,10 +106,18 @@ def gesture(word, noise, over):
     return g
 short = "máš mám jsi je to já ty my co už až tak pak ale kdy jak kde než být sám náš váš dík mít víš vím den teď".split()
 long_ = "ahoj dneska venku hezky sakra nejde trochu funguje zítra večer přijdu domů později protože musím ještě nakoupit dobrý krásné počasí michal děkuji prosím pěkně".split()
-configs = {'teď': dict(min_left=0, scale=0)}
-for es in (0.5, 0.8):
-    for ew in (0.5, 1, 2):
-        configs[f'konec σ{es} váha {ew}'] = dict(min_left=0, scale=0, es=es, ew=ew)
+configs = {'teď': dict(min_left=0, scale=0),
+    'konec': dict(min_left=0, scale=0, es=0.5, ew=1),
+    'konec+začátek 1': dict(min_left=0, scale=0, es=0.5, ew=1, sw=1),
+    'konec+začátek 0.5': dict(min_left=0, scale=0, es=0.5, ew=1, sw=0.5),
+}
+def straight(word):
+    ip=ideal(letters(word)); pts=[ip[0]]
+    for a,b in zip(ip[:-1],ip[1:]):
+        for s_ in range(1,7): pts.append(a+(b-a)*s_/6)
+    return np.array(pts)
+for name,p in configs.items():
+    print('rovné tahy', name, [(w, classify(straight(w),p)[0]) for w in ['máš','mám','náš','váš','jsi','den','tak']], flush=True)
 for over in (0, 3):
     random.seed(7); np.random.seed(7)
     trials = [(w, gesture(w, 0.2, over), w in short) for w in short+long_ for _ in range(4)]
