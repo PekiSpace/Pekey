@@ -80,7 +80,8 @@ field_xy() {
 field_text() {
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
     adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | grep -F "content-desc=\"$1\"" | head -1 \
-        | sed -n 's/.* text="\([^"]*\)".*/\1/p' | sed 's/&#10;/\\n/g; s/&amp;/\&/g'
+        | sed -n 's/.* text="\([^"]*\)".*/\1/p' | sed 's/&#10;/\\n/g; s/&amp;/\&/g' \
+        | awk -v h="$1" '{ if ($0 == h) print ""; else print }'   # prázdné pole ukazuje nápovědu
 }
 
 focus_field() {
@@ -127,8 +128,23 @@ adb shell settings put system user_rotation 0
 APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
 log "APK: $(basename "$APK")"
 adb install -r -g "$APK" 2>&1 | tail -1 | tee -a "$REPORT"
-adb shell ime enable $IME | tee -a "$REPORT"
-adb shell ime set $IME | tee -a "$REPORT"
+# zapnout Pekey jako klávesnici (po instalaci to systém někdy chvíli nepozná)
+for i in $(seq 1 15); do
+    adb shell ime enable $IME 2>&1 | tail -1
+    adb shell ime set $IME 2>&1 | tail -1
+    CUR=$(adb shell settings get secure default_input_method | tr -d '\r')
+    [ "$CUR" = "$IME" ] || [ "$CUR" = "cz.pekey/cz.pekey.PekeyService" ] && break
+    sleep 2
+done
+if [ "$CUR" != "$IME" ] && [ "$CUR" != "cz.pekey/cz.pekey.PekeyService" ]; then
+    adb shell ime list -a -s 2>&1 | tee -a "$REPORT"
+    EN=$(adb shell settings get secure enabled_input_methods | tr -d '\r')
+    adb shell settings put secure enabled_input_methods "$EN:cz.pekey/.PekeyService"
+    adb shell settings put secure default_input_method cz.pekey/.PekeyService
+    sleep 2
+    CUR=$(adb shell settings get secure default_input_method | tr -d '\r')
+fi
+log "Aktivní klávesnice: $CUR"
 adb logcat -c
 adb logcat -v time > "$OUT/logcat.txt" 2>&1 &
 LOGPID=$!
