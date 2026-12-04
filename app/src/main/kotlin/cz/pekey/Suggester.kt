@@ -438,18 +438,22 @@ class Suggester(private val ctx: Context) {
         if (word.length < MIN_CORRECT_LEN || word.any { it.code > 0x7F || !it.isLetter() }) return null
         val lower = word.lowercase()
         val typed = BinaryDictionary.getProbabilityNative(dict.handle, lower.codePoints().toArray())
+        if (BuildConfig.DEBUG) android.util.Log.d("PekeyAccent", "$lower typed=$typed top=${primary.take(6).joinToString { it.first }}")
         if (typed < 0 || typed > ACCENT_MAX_TYPED) return null
         var best: String? = null
         var bestP = typed + ACCENT_MARGIN - 1
+        val dbg = if (BuildConfig.DEBUG) StringBuilder("$lower=$typed") else null
         for ((s, _) in primary) {
             val sl = s.lowercase()
             if (sl == lower || stripAccents(sl) != lower) continue
             val p = BinaryDictionary.getProbabilityNative(dict.handle, sl.codePoints().toArray())
+            dbg?.append(" $sl=$p")
             if (p > bestP) {
                 best = s
                 bestP = p
             }
         }
+        dbg?.let { android.util.Log.d("PekeyAccent", "$it -> $best") }
         return best
     }
 

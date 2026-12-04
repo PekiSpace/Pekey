@@ -338,5 +338,8 @@ else
     log "logcat: bez pádů"
 fi
 log ""
+log "Ladění diakritiky (PekeyAccent):"
+grep "PekeyAccent" "$OUT/logcat.txt" | sed 's/^.*PekeyAccent[^:]*: /    /' | sort -u | head -40 | tee -a "$REPORT"
+log ""
 log "Výsledek: $OK OK, $BAD chyb"
 exit 0
