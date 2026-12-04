@@ -1766,6 +1766,9 @@ class PekeyKeyboardView(
             sb.append(name).append('\t').append((loc[0] + c.rect.centerX()).toInt())
                 .append('\t').append((loc[1] + c.rect.centerY()).toInt()).append('\n')
         }
+        // tlačítko emoji vpravo v liště
+        sb.append("B:Emoji\t").append((loc[0] + (emojiButtonLeft() + width) / 2f).toInt())
+            .append('\t').append((loc[1] + stripH / 2).toInt()).append('\n')
         if (voiceState == VoiceState.OFF && !emojiSearch) {
             suggestions.forEachIndexed { i, w ->
                 val cx = slotsLeft() + i * slotWidth() + slotWidth() / 2

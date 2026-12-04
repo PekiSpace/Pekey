@@ -121,7 +121,17 @@ note() {
 sugs() { keys | awk -F'\t' '$1 ~ /^S:/ { sub(/^S:/, "", $1); printf "%s | ", $1 }'; }
 
 adb wait-for-device
+# telefon v češtině (jako doma): systémový jazyk cs-CZ, restart uživatelského prostoru
+adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
+adb shell setprop persist.sys.locale cs-CZ
+adb shell stop; sleep 2; adb shell start
+for i in $(seq 1 60); do
+    [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break
+    sleep 3
+done
+sleep 15
 adb shell input keyevent 82
+log "Jazyk systému: $(adb shell getprop persist.sys.locale | tr -d '\r')"
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 0
 
@@ -169,12 +179,17 @@ shot 01-klavesnice
 log "  klávesy: $(keys | grep -c .) (řádky v pekey_keys.txt)"
 
 type_word "ahoj "
-check "ahoj + mezera" text "ahoj "
+check "ahoj + mezera (velké písmeno na začátku pole je záměr)" text "Ahoj "
 shot 02-ahoj
 
-clear_field
-type_word "dekuji "
-note "dekuji + mezera (oprava na děkuji?)" text
+for w in dekuji dobry pekne cesky spatne zitra; do
+    clear_field
+    type_word "$w"
+    sleep 1
+    log "  návrhy pro „$w“: $(sugs)"
+    tapk "K:Space"
+    note "$w + mezera" text
+done
 
 clear_field
 type_word "prah"
@@ -191,9 +206,10 @@ else
 fi
 
 clear_field
+type_word "ahoj "
 tapk "K:Shift"
 type_word "a"
-check "Shift + a" text "A"
+check "Shift uprostřed věty" text "Ahoj A"
 
 clear_field
 type_word "abc"
@@ -217,6 +233,12 @@ clear_field
 glide "pekne"
 note "gesto pekne" text
 
+for w in dekuji zitra prosim jak mas; do
+    clear_field
+    glide "$w"
+    note "gesto $w" text
+done
+
 # podržení klávesy (diakritika)
 clear_field
 XY=$(keys | awk -F'\t' '$1 == "C:e" { print $2, $3; exit }')
@@ -231,8 +253,7 @@ clear_field
 
 # vrstvy
 tapk "K:Symbols" && { sleep 1; shot 06-symboly; tapk "K:Letters"; sleep 1; }
-log "  klávesa Emoji: $(keys | grep -c '^K:Emoji')"
-if tapk "K:Emoji"; then sleep 1.5; shot 07-emoji; adb shell input keyevent 4; sleep 1; fi
+if tapk "B:Emoji"; then sleep 1.5; shot 07-emoji; adb shell input keyevent 4; sleep 1; fi
 
 # ---------------------------------------------------------------- věty (velká písmena)
 log ""
