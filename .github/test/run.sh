@@ -120,9 +120,11 @@ note() {
 }
 
 # testovací obrazovka znovu a čistá (bez otevřené klávesnice, emoji…)
+# (bez force-stop: to by systém přepnul na jinou klávesnici)
 fresh() {
-    adb shell am force-stop $PKG
-    adb shell am start -W -n $TEST >/dev/null
+    adb shell input keyevent 111
+    adb shell am start -W -n $TEST --activity-clear-task >/dev/null
+    adb shell ime set $IME >/dev/null 2>&1
     sleep 2
 }
 
