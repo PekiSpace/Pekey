@@ -168,11 +168,11 @@ class Suggester(private val ctx: Context) {
                     if (normalized >= threshold) correction = matchCase(word, s)
                 }
             }
-            if (correction == null) {
-                accentVariant(dict, word, primary)?.let {
-                    correction = matchCase(word, it)
-                    accentFix = true
-                }
+            // slovo ve slovníku je, ale s diakritikou je mnohem častější: oprava platí i tak
+            // (běžná oprava výš by se u známého slova zahodila)
+            accentVariant(dict, word, primary)?.let {
+                correction = matchCase(word, it)
+                accentFix = true
             }
 
             // druhý jazyk (čeština + angličtina zároveň): oba seznamy se slijí podle
