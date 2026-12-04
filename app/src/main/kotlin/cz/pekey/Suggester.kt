@@ -109,7 +109,11 @@ class Suggester(private val ctx: Context) {
     }
 
     /** Návrhy pro rozepsané slovo a případná automatická oprava. */
-    class Analysis(val words: List<String>, val correction: String?)
+    /**
+     * [accentFix]: oprava jen doplňuje diakritiku slovu, které ve slovníku je, ale tvar
+     * s háčky/čárkami je mnohem častější (dobry → dobrý); volající ji pustí i u známého slova.
+     */
+    class Analysis(val words: List<String>, val correction: String?, val accentFix: Boolean = false)
 
     /**
      * Co stojí před kurzorem: předchozí slovo, nebo začátek věty.
@@ -154,6 +158,7 @@ class Suggester(private val ctx: Context) {
             val touch = tapsFor(cps, taps)
             val primary = query(dict, cps, context, touch = touch)
             var correction: String? = null
+            var accentFix = false
             primary.firstOrNull()?.let { (s, score) ->
                 if (cps.size >= MIN_CORRECT_LEN && !s.equals(word, ignoreCase = true)) {
                     val normalized = BinaryDictionaryUtils.calcNormalizedScoreNative(
@@ -161,6 +166,12 @@ class Suggester(private val ctx: Context) {
                     )
                     val threshold = if (strong) AUTOCORRECT_STRONG else AUTOCORRECT_THRESHOLD
                     if (normalized >= threshold) correction = matchCase(word, s)
+                }
+            }
+            if (correction == null) {
+                accentVariant(dict, word, primary)?.let {
+                    correction = matchCase(word, it)
+                    accentFix = true
                 }
             }
 
@@ -176,7 +187,10 @@ class Suggester(private val ctx: Context) {
                 val a = primary.map { it.first to norm(it) }
                 val b = other.map { it.first to norm(it) * SECOND_WEIGHT }
                 // slovo sedí líp v druhém jazyce: píšeš v něm, oprava by ho zkazila
-                if ((b.firstOrNull()?.second ?: -1f) > (a.firstOrNull()?.second ?: -1f)) correction = null
+                if ((b.firstOrNull()?.second ?: -1f) > (a.firstOrNull()?.second ?: -1f)) {
+                    correction = null
+                    accentFix = false
+                }
                 val out = ArrayList<String>()
                 val seen = HashSet<String>()
                 var i = 0
@@ -188,7 +202,7 @@ class Suggester(private val ctx: Context) {
                 }
                 out
             }
-            Analysis(words.take(MAX_RESULTS).map { matchCase(word, it) }, correction)
+            Analysis(words.take(MAX_RESULTS).map { matchCase(word, it) }, correction, accentFix)
         } catch (t: Throwable) {
             lastError = "${t.javaClass.simpleName}: ${t.message}"
             none
@@ -416,6 +430,35 @@ class Suggester(private val ctx: Context) {
     }
 
     /**
+     * Slovo napsané bez diakritiky, které ve slovníku je, ale mezi návrhy je tvar s diakritikou
+     * o hodně častější: dobry (87) → dobrý (165), mel → měl. Platné dvojice s podobnou
+     * četností zůstanou (byt/být, ze/že, rad/rád). Prahy podle tools/gesta/dict_tsv.py.
+     */
+    private fun accentVariant(dict: Dict, word: String, primary: List<Pair<String, Int>>): String? {
+        if (word.length < MIN_CORRECT_LEN || word.any { it.code > 0x7F || !it.isLetter() }) return null
+        val lower = word.lowercase()
+        val typed = BinaryDictionary.getProbabilityNative(dict.handle, lower.codePoints().toArray())
+        if (typed < 0 || typed > ACCENT_MAX_TYPED) return null
+        var best: String? = null
+        var bestP = typed + ACCENT_MARGIN - 1
+        for ((s, _) in primary) {
+            val sl = s.lowercase()
+            if (sl == lower || stripAccents(sl) != lower) continue
+            val p = BinaryDictionary.getProbabilityNative(dict.handle, sl.codePoints().toArray())
+            if (p > bestP) {
+                best = s
+                bestP = p
+            }
+        }
+        return best
+    }
+
+    private fun stripAccents(s: String): String =
+        java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).filter {
+            Character.getType(it) != Character.NON_SPACING_MARK.toInt()
+        }
+
+    /**
      * Je slovo ve slovníku? Zkouší i malá písmena (slovo na začátku věty).
      * Null, když slovník nebo knihovna nejsou k dispozici.
      */
@@ -640,6 +683,12 @@ class Suggester(private val ctx: Context) {
         /** Práh jistoty pro automatickou opravu (AOSP: mírné 0,185, agresivní 0,067). */
         const val AUTOCORRECT_THRESHOLD = 0.185f
         const val AUTOCORRECT_STRONG = 0.067f
+
+        /** Doplnění diakritiky: tvar s ní musí být o tolik častější (četnost 0–255)… */
+        const val ACCENT_MARGIN = 60
+
+        /** …a napsané slovo samo nesmí být moc časté (pak je nejspíš myšlené tak, jak je). */
+        const val ACCENT_MAX_TYPED = 120
 
         /** Kratší slova se neopravují. */
         const val MIN_CORRECT_LEN = 2

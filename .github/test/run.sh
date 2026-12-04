@@ -192,7 +192,7 @@ type_word "ahoj "
 check "ahoj + mezera (velké písmeno na začátku pole je záměr)" text "Ahoj "
 shot 02-ahoj
 
-for w in dekuji dobry pekne cesky spatne zitra; do
+for w in dekuji dobry mel novy pekne cesky spatne zitra byt ze rad; do
     clear_field
     type_word "$w"
     sleep 1
@@ -243,7 +243,7 @@ clear_field
 glide "pekne"
 note "gesto pekne" text
 
-for w in dekuji zitra prosim jak mas; do
+for w in dekuji zitra prosim jak mas mam jsi tak pak den; do
     clear_field
     glide "$w"
     note "gesto $w" text

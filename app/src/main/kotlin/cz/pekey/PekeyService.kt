@@ -1005,7 +1005,7 @@ class PekeyService : InputMethodService() {
             autocorrectOn && !gestureWord && !reopened &&
                 typed.lowercase() !in rejected &&
                 !userWords.isLearned(typed, lang) &&
-                knownAny(typed) != true
+                (analysis.accentFix || knownAny(typed) != true)
         }
         // naučená slova se nabízejí i při vypnutém učení (to jen nepřidává nová)
         val own = userWords.suggest(typed, lang, 3).map { caseLike(typed, it) }
