@@ -2,6 +2,7 @@
 # Testy klávesnice Pekey v emulátoru. Píše do polí v TestFieldsActivity (jen ladicí build),
 # klávesy hledá podle cache/pekey_keys.txt (ladicí build tam zapisuje jejich polohu).
 # Výstup: vysledky/ (screenshoty, výpisy obrazovky, logcat) a vysledky/report.txt.
+# Spuštění: commit s [test] ve zprávě.
 set +e
 PKG=cz.pekey
 IME=cz.pekey/.PekeyService
