@@ -118,6 +118,13 @@ note() {
     log "  INFO $1: „$(field_text "$2")“"
 }
 
+# testovací obrazovka znovu a čistá (bez otevřené klávesnice, emoji…)
+fresh() {
+    adb shell am force-stop $PKG
+    adb shell am start -W -n $TEST >/dev/null
+    sleep 2
+}
+
 sugs() { keys | awk -F'\t' '$1 ~ /^S:/ { sub(/^S:/, "", $1); printf "%s | ", $1 }'; }
 
 adb wait-for-device
@@ -214,7 +221,7 @@ check "Shift uprostřed věty" text "Ahoj A"
 clear_field
 type_word "abc"
 tapk "K:Backspace"
-check "abc + Backspace" text "ab"
+check "abc + Backspace" text "Ab"
 
 clear_field
 type_word "tak, "
@@ -258,7 +265,7 @@ if tapk "B:Emoji"; then sleep 1.5; shot 07-emoji; adb shell input keyevent 4; sl
 # ---------------------------------------------------------------- věty (velká písmena)
 log ""
 log "== pole veta (velká písmena po tečce)"
-adb shell input keyevent 4; sleep 1
+fresh
 focus_field veta
 type_word "ahoj. jak"
 note "ahoj. jak" veta
@@ -268,7 +275,7 @@ shot 08-veta
 for f in email url cislo telefon heslo; do
     log ""
     log "== pole $f"
-    adb shell input keyevent 4; sleep 1
+    fresh
     focus_field $f
     shot "09-$f"
     log "  klávesy: $(keys | awk -F'\t' '{ printf "%s ", $1 }' | cut -c1-400)"
@@ -283,7 +290,7 @@ if [ -z "$S" ]; then log "  OK   žádné návrhy v hesle"; OK=$((OK + 1)); else
 
 log ""
 log "== pole zprava (Enter = nový řádek)"
-adb shell input keyevent 4; sleep 1
+fresh
 focus_field zprava
 type_word "a"
 tapk "K:Enter"
@@ -295,6 +302,7 @@ shot 10-zprava
 adb shell settings put system user_rotation 1
 adb shell wm user-rotation lock 1 >/dev/null 2>&1
 sleep 4
+fresh
 focus_field text
 shot 11-nasirku
 adb shell input keyevent 4
