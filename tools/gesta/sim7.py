@@ -4,7 +4,7 @@ import math, sys
 import numpy as np
 ARGS = sys.argv[:]; sys.argv = sys.argv[:2]
 exec(open(__file__.replace('sim7.py', 'sim6.py')).read().split('index = {}')[0])
-PREFIX_WORDS, COMPLETION = 40000, float(ARGS[2]) if len(ARGS) > 2 else 0.0
+PREFIX_WORDS, COMPLETION = 40000, float(ARGS[2]) if len(ARGS) > 2 else 1.0
 info = []; full = {}; pref = {}
 for w, f in words:
     ls = letters(w)

@@ -111,8 +111,13 @@ class GestureEngine(private val ctx: Context) {
                 if (idx == null) {
                     Result(emptyList(), false, failed["$lang:$MAX_WORDS"] ?: "")
                 } else {
-                    // během tahu (prefix): dosavadní dráha je začátek slova, hledá se celé slovo
-                    fun classifyIn(i: Index) = if (prefix) i.classifyPrefix(px, py, max) else i.classify(px, py, max)
+                    // během tahu (prefix): dosavadní dráha je začátek slova, hledá se celé slovo;
+                    // na konci tahu celá slova i začátky slov, aby se zapsalo to, co ukazoval náhled
+                    fun classifyIn(i: Index) = if (prefix) {
+                        i.classifyPrefix(px, py, max)
+                    } else {
+                        merge(i.classify(px, py, max), i.classifyPrefix(px, py, max), max)
+                    }
                     val fromDict = classifyIn(idx)
                     val own = userIndexFor(lang)?.let { classifyIn(it) }.orEmpty()
                     // druhý jazyk s menším slovníkem a penalizací: vyhraje jen jasně lepší tah
@@ -622,8 +627,8 @@ class GestureEngine(private val ctx: Context) {
         /** Náhled během tahu: kolik nejčastějších slov se hledá podle začátku. */
         const val PREFIX_WORDS = 40_000
 
-        /** Náhled během tahu: penalizace slova, které tah ještě nedokončil (tools/gesta/sim7.py: 0 předpovídá nejdřív). */
-        const val COMPLETION_PENALTY = 0.0
+        /** Náhled během tahu: penalizace slova, které tah ještě nedokončil (tools/gesta/sim8.py: s 1,0 celé tahy nic neztratí, s 0 je „já“ → „jako“). */
+        const val COMPLETION_PENALTY = 1.0
 
         /** Váha logaritmu četnosti slova proti shodě tvaru a polohy tahu. */
         const val FREQ_WEIGHT = 2.5
