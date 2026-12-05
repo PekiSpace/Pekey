@@ -99,6 +99,7 @@ class GestureEngine(private val ctx: Context) {
         language: String?,
         max: Int,
         second: String? = null,
+        prefix: Boolean = false,
         callback: (Result) -> Unit
     ) {
         val px = xs.copyOf(count)
@@ -110,11 +111,13 @@ class GestureEngine(private val ctx: Context) {
                 if (idx == null) {
                     Result(emptyList(), false, failed["$lang:$MAX_WORDS"] ?: "")
                 } else {
-                    val fromDict = idx.classify(px, py, max)
-                    val own = userIndexFor(lang)?.classify(px, py, max).orEmpty()
+                    // během tahu (prefix): dosavadní dráha je začátek slova, hledá se celé slovo
+                    fun classifyIn(i: Index) = if (prefix) i.classifyPrefix(px, py, max) else i.classify(px, py, max)
+                    val fromDict = classifyIn(idx)
+                    val own = userIndexFor(lang)?.let { classifyIn(it) }.orEmpty()
                     // druhý jazyk s menším slovníkem a penalizací: vyhraje jen jasně lepší tah
                     val other = secondOf(lang, second)?.let { indexFor(it, SECOND_MAX_WORDS) }
-                        ?.classify(px, py, max)?.map { it.first to it.second - SECOND_PENALTY }.orEmpty()
+                        ?.let { classifyIn(it) }?.map { it.first to it.second - SECOND_PENALTY }.orEmpty()
                     keepOnly(lang, secondOf(lang, second))
                     val merged = merge(fromDict + other, own, max)
                     Result(merged.map { it.first }, true, "", merged.map { it.second })
@@ -282,16 +285,25 @@ class GestureEngine(private val ctx: Context) {
 
         private fun pair(a: Int, b: Int) = (a shl 16) or b
 
-        private fun pathLength(l: IntArray): Float {
-            var len = 0f
-            for (i in 1 until l.size) {
-                len += dist(centerX[l[i - 1]]!!, centerY[l[i - 1]]!!, centerX[l[i]]!!, centerY[l[i]]!!)
+        /**
+         * Předpony častých slov pro náhled během tahu: (první klávesa, klávesa na konci
+         * předpony) → id slova * 32 + délka předpony. Staví se až při prvním náhledu.
+         */
+        private val byPrefix: HashMap<Int, IntArray> by lazy {
+            val groups = HashMap<Int, IntList>()
+            val n = min(letters.size, PREFIX_WORDS)
+            for (i in 0 until n) {
+                val l = letters[i]
+                if (l.size < 2) continue
+                for (k in 2..min(l.size, 31)) {
+                    groups.getOrPut(pair(l[0], l[k - 1])) { IntList() }.add(i * 32 + k)
+                }
             }
-            return len
+            HashMap<Int, IntArray>(groups.size * 2).also { m -> for ((key, v) in groups) m[key] = v.toArray() }
         }
 
-        fun classify(rawX: FloatArray, rawY: FloatArray, max: Int): List<Pair<String, Double>> {
-            // body blíž než čtvrt klávesy od předchozího se zahodí (šum prstu)
+        /** Body tahu bez šumu prstu (body blíž než čtvrt klávesy od předchozího se zahodí). */
+        private fun userPath(rawX: FloatArray, rawY: FloatArray): Path {
             val user = Path()
             for (i in rawX.indices) {
                 if (user.size == 0 ||
@@ -301,6 +313,66 @@ class GestureEngine(private val ctx: Context) {
                     user.add(rawX[i], rawY[i])
                 }
             }
+            return user
+        }
+
+        /**
+         * Náhled během tahu (jako Gboard): dosavadní dráha se porovná se začátky slov,
+         * takže se ukazuje celé slovo, ne jen písmena, přes která prst zatím jel.
+         * Rozhoduje shoda tahu se začátkem slova a četnost celého slova; slovo, které
+         * tahem právě končí, má malou výhodu před delšími.
+         */
+        fun classifyPrefix(rawX: FloatArray, rawY: FloatArray, max: Int): List<Pair<String, Double>> {
+            val path = userPath(rawX, rawY)
+            if (path.size < 2) return emptyList()
+            val userLength = path.length()
+            val userSampled = path.resample(SAMPLES)
+            val userShape = userSampled.normalized()
+            val starts = nearestKeys(path.xs[0], path.ys[0])
+            val ends = nearestKeys(path.lastX(), path.lastY())
+            val scores = HashMap<Int, Double>()
+            for (s in starts) for (e in ends) {
+                val codes = byPrefix[pair(s, e)] ?: continue
+                for (code in codes) {
+                    val id = code ushr 5
+                    val k = code and 31
+                    val full = letters[id]
+                    val l = if (k == full.size) full else full.copyOf(k)
+                    val len = if (k == full.size) idealLength[id] else pathLength(l)
+                    if (abs(userLength - len) > LENGTH_THRESHOLD * radius) continue
+                    var score = Double.NEGATIVE_INFINITY
+                    for (ideal in idealPaths(l)) {
+                        val sampled = ideal.resample(SAMPLES)
+                        val shape = shapeDistance(sampled.normalized(), userShape)
+                        val location = locationDistance(sampled, userSampled)
+                        val s1 = logGauss(shape, SHAPE_STD) +
+                            LOCATION_WEIGHT * logGauss(location, LOCATION_STD * radius)
+                        if (s1 > score) score = s1
+                    }
+                    score += FREQ_WEIGHT * ln((list.freqs[id] + 1) / 256.0)
+                    val ds = dist(path.xs[0], path.ys[0], centerX[l[0]]!!, centerY[l[0]]!!) / (END_STD * keyW)
+                    val de = dist(path.lastX(), path.lastY(), centerX[l[k - 1]]!!, centerY[l[k - 1]]!!) / (END_STD * keyW)
+                    score -= 0.5 * (ds * ds + de * de) * END_WEIGHT
+                    if (k < full.size) score -= COMPLETION_PENALTY
+                    val old = scores[id]
+                    if (old == null || score > old) scores[id] = score
+                }
+            }
+            val best = ArrayList<Pair<String, Double>>()
+            for ((id, score) in scores) insert(best, list.words[id] to score, max)
+            return best
+        }
+
+        private fun pathLength(l: IntArray): Float {
+            var len = 0f
+            for (i in 1 until l.size) {
+                len += dist(centerX[l[i - 1]]!!, centerY[l[i - 1]]!!, centerX[l[i]]!!, centerY[l[i]]!!)
+            }
+            return len
+        }
+
+        fun classify(rawX: FloatArray, rawY: FloatArray, max: Int): List<Pair<String, Double>> {
+            val user = userPath(rawX, rawY)
             if (user.size < 2) return emptyList()
 
             // prst na konci tahu často ještě kus dojede, než se zvedne: zkouší se
@@ -405,6 +477,17 @@ class GestureEngine(private val ctx: Context) {
             val z = value / std.toDouble()
             return -0.5 * z * z - ln(std * sqrt(2 * PI))
         }
+    }
+
+    /** Rostoucí pole čísel (bez krabicování). */
+    private class IntList {
+        private var a = IntArray(8)
+        private var n = 0
+        fun add(v: Int) {
+            if (n == a.size) a = a.copyOf(n * 2)
+            a[n++] = v
+        }
+        fun toArray(): IntArray = a.copyOf(n)
     }
 
     /** Lomená čára. */
@@ -535,6 +618,12 @@ class GestureEngine(private val ctx: Context) {
         /** Začátek/konec tahu: odchylka (v šířkách klávesy) a váha proti první/poslední klávese slova. */
         const val END_STD = 0.5f
         const val END_WEIGHT = 1.0
+
+        /** Náhled během tahu: kolik nejčastějších slov se hledá podle začátku. */
+        const val PREFIX_WORDS = 40_000
+
+        /** Náhled během tahu: penalizace slova, které tah ještě nedokončil (tools/gesta/sim7.py: 0 předpovídá nejdřív). */
+        const val COMPLETION_PENALTY = 0.0
 
         /** Váha logaritmu četnosti slova proti shodě tvaru a polohy tahu. */
         const val FREQ_WEIGHT = 2.5

@@ -226,6 +226,20 @@ type_word "abc"
 tapk "K:Backspace"
 check "abc + Backspace" text "Ab"
 
+# psaní hned za slovem v poli (mezera smazaná): návrhy pro celé slovo
+clear_field
+type_word "ahoj "
+tapk "K:Backspace"
+type_word "k"
+sleep 1
+S=$(sugs)
+log "  návrhy po „Ahoj“ ⌫ + k: $S"
+case "$S" in
+    Ahojk*) log "  OK   pokračování ve slově"; OK=$((OK + 1)) ;;
+    *) log "  CHYBA pokračování ve slově: návrhy „$S“"; BAD=$((BAD + 1)) ;;
+esac
+check "Ahoj ⌫ k" text "Ahojk"
+
 clear_field
 type_word "tak, "
 note "čárka a mezera" text

@@ -296,6 +296,42 @@ class PekeyService : InputMethodService() {
         showSuggestions()
     }
 
+    /**
+     * Kurzor stojí hned za slovem a rozepsané nic není (po smazání mezery, po návratu
+     * do pole, když aplikace text v poli přepsala…): slovo před kurzorem se znovu
+     * rozepíše, aby další písmeno pokračovalo v něm. Uprostřed slova se nic nemění.
+     */
+    private fun adoptWordBefore(ic: InputConnection) {
+        val selected = ic.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) return
+        val before = ic.getTextBeforeCursor(REOPEN_LOOKBACK, 0)?.toString() ?: return
+        if (before.isEmpty()) return
+        val next = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+        if (next.isNotEmpty() && next[0].isLetter()) return
+        fun inWord(c: Char) = c.isLetter() || c == '\'' || c == '-'
+        var i = before.length
+        while (i > 0 && inWord(before[i - 1])) i--
+        // celý kus před kurzorem je jedno slovo: začátek není vidět
+        if (i == 0 && before.length >= REOPEN_LOOKBACK) return
+        val head = before.substring(i).trimStart('\'', '-')
+        if (head.isEmpty() || head.length > 32 || !head[0].isLetter()) return
+        val et = ic.getExtractedText(ExtractedTextRequest(), 0)
+        val cursor = if (et != null && et.selectionStart >= 0 && et.selectionStart == et.selectionEnd) {
+            et.startOffset + et.selectionStart
+        } else -1
+        if (cursor >= head.length) {
+            ic.setComposingRegion(cursor - head.length, cursor)
+        } else {
+            // pole polohu kurzoru neprozradí: slovo se smaže a vloží znovu jako rozepsané
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(head.length, 0)
+            ic.setComposingText(head, 1)
+            ic.endBatchEdit()
+        }
+        composing.append(head)
+        midWordEnd = -1
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         // klávesnice se zavřela: nahrávání se zruší
@@ -1175,13 +1211,14 @@ class PekeyService : InputMethodService() {
     private fun gestureContext(ic: InputConnection): Suggester.WordContext =
         if (composing.isNotEmpty()) Suggester.WordContext(composing.toString(), false) else wordContext(ic)
 
-    /** Plovoucí náhled slova během tahu (jako Gboard); počítá se jen jeden naráz. */
+    /** Plovoucí náhled slova během tahu (jako Gboard): celé slovo podle dosavadní dráhy; počítá se jen jeden naráz. */
     private fun onGestureMove(xs: FloatArray, ys: FloatArray, count: Int) {
         if (!suggestionsOn || previewBusy || count < 3) return
         previewBusy = true
         val gen = previewGen
         val capitalize = shift
-        gestures.recognize(xs, ys, count, currentLanguage(), GESTURE_CANDIDATES, secondLang()) { result ->
+        // dosavadní dráha = začátek slova: náhled ukazuje celé předpovězené slovo
+        gestures.recognize(xs, ys, count, currentLanguage(), GESTURE_CANDIDATES, secondLang(), prefix = true) { result ->
             previewBusy = false
             if (gen != previewGen) return@recognize
             val ic = currentInputConnection
@@ -1480,6 +1517,9 @@ class PekeyService : InputMethodService() {
                 gestureWord = false
                 if (suggestionsOn && isWordChar(t)) {
                     reopened = false
+                    // píše se hned za slovem v poli: slovo se rozepíše celé, návrhy pak berou
+                    // celé slovo, ne jen nově připsaná písmena
+                    if (composing.isEmpty()) adoptWordBefore(ic)
                     val before = composing.toString()
                     composing.append(t)
                     trackTap(before, t, tap)
