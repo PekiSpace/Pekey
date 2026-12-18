@@ -28,3 +28,4 @@ release.properties
 app/src/main/cpp/whisper.cpp/
 .cxx/
 app/.cxx/
+__pycache__/
