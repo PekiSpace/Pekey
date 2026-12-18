@@ -1270,14 +1270,18 @@ class PekeyService : InputMethodService() {
     /**
      * Přeřazení kandidátů gesta: o vítězi rozhoduje tvar tahu a četnost ve slovníku,
      * slova, která často píšeš, dostanou jen malé zvýhodnění (rozhodne mezi podobnými).
-     * Předchozí slovo se tu nepoužívá: dvojice ze slovníku pořadí gest kazily.
+     * Dvojice ze slovníku (předchozí slovo → slovo) jen slabě, se stropem: rozhodnou mezi
+     * kandidáty s podobným tvarem, tvar nepřebijí (tools/gesta/sim9.py, slovník v4).
      */
     private fun rerankGesture(result: GestureEngine.Result, context: Suggester.WordContext): List<String> {
         if (result.scores.size != result.words.size) return result.words
         val lang = langKey()
+        val dictLang = currentLanguage()
         return result.words.indices.map { i ->
             val w = result.words[i]
             var score = result.scores[i]
+            val boost = suggester.pairBoost(w, dictLang, context)
+            if (boost > 0) score += minOf(DICT_PAIR_MAX, DICT_PAIR_WEIGHT * boost)
             val used = userWords.usageOf(w, lang)
             if (used > 0) score += minOf(USAGE_BONUS_MAX, USAGE_WEIGHT * Math.log(1.0 + used))
             // vlastní dvojice (po „Karlových“ jsi už vybral „varů“): silné zvýhodnění
@@ -1736,6 +1740,15 @@ class PekeyService : InputMethodService() {
 
         /** Kandidáti gesta před přeřazením (zobrazí se nejlepší tři). */
         const val GESTURE_CANDIDATES = 8
+
+        /**
+         * Bonus gesta za dvojici ze slovníku: WEIGHT × zvýšení pravděpodobnosti (body 0–255),
+         * nejvýš MAX. Simulace (sim9.py, 400 gest z textu mimo slovník),
+         * správných z 8 kandidátů: 252 → 259 (beletrie) a 235 → 244 (noviny); silnější váha
+         * nebo vyšší strop už nepomáhá nebo škodí.
+         */
+        const val DICT_PAIR_WEIGHT = 0.05
+        const val DICT_PAIR_MAX = 2.0
 
         /** Bonus gesta za slova, která často píšeš: WEIGHT × ln(1 + počet), nejvýš MAX. */
         const val USAGE_WEIGHT = 0.4

@@ -328,6 +328,28 @@ class Suggester(private val ctx: Context) {
     }
 
     /**
+     * O kolik dvojice „předchozí slovo → slovo“ zvedá pravděpodobnost slova proti jeho
+     * samotné četnosti (body stupnice 0–255). 0, když slovník dvojici nezná.
+     * Pro slabé přeřazení výsledků gest.
+     */
+    fun pairBoost(word: String, language: String?, context: WordContext): Int {
+        if (!libReady || word.isEmpty() || (context.prevWord == null && !context.sentenceStart)) return 0
+        return try {
+            val dict = dictFor(language) ?: return 0
+            val (prev, bos) = contextArrays(dict, context)
+            linkedSetOf(word, word.lowercase()).maxOf {
+                val cps = it.codePoints().toArray()
+                val uni = BinaryDictionary.getProbabilityNative(dict.handle, cps)
+                if (uni < 0) 0
+                else maxOf(0, BinaryDictionary.getNgramProbabilityNative(dict.handle, prev, bos, cps) - uni)
+            }
+        } catch (t: Throwable) {
+            lastError = "${t.javaClass.simpleName}: ${t.message}"
+            0
+        }
+    }
+
+    /**
      * Předchozí slovo v podobě, pod kterou má slovník dvojice: „Jsem“ na začátku věty
      * se hledá jako „jsem“ (slovník ho s velkým písmenem nezná). Vlastní jména,
      * která slovník zná jen s velkým (Praze), zůstávají.
