@@ -342,6 +342,11 @@ class PekeyService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        // text z diktování, který se ještě přepisuje, nesmí skončit v jiném poli nebo aplikaci
+        if (cz.pekey.Voice.isRecording) cz.pekey.Voice.cancel()
+        cz.pekey.Voice.dropPending()
+        voiceInserted = false
+        view?.voiceState = VoiceState.OFF
         composing.clear()
         gestureWord = false
         view?.suggestions = emptyList()

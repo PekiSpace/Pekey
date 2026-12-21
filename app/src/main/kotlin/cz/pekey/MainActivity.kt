@@ -479,13 +479,7 @@ class MainActivity : Activity() {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             button(c, "Povolit mikrofon pro hlasové zadávání") { askMic() }
         }
-        button(c, "Exportovat moje data") {
-            val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/octet-stream")
-                .putExtra(Intent.EXTRA_TITLE, "pekey-zaloha.pekey")
-            startActivityForResult(i, REQ_EXPORT)
-        }
+        button(c, "Exportovat moje data") { askExport() }
         button(c, "Importovat moje data") { pickFile(REQ_IMPORT, arrayOf("*/*")) }
     }
 
@@ -541,6 +535,11 @@ class MainActivity : Activity() {
                 toast("Ve slovníku chybí jazyk (main:xx)")
                 return
             }
+            // projít celý slovník dřív, než ho dostane nativní knihovna
+            if (!validDict(tmp, head)) {
+                toast("Slovník je poškozený nebo má nepodporovaný formát")
+                return
+            }
             val dir = File(filesDir, "dicts").apply { mkdirs() }
             val target = File(dir, "main_$lang.dict")
             target.delete()
@@ -554,34 +553,81 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Podporovaná verze a strom slov, který jde celý přečíst. */
+    private fun validDict(f: File, head: ByteArray): Boolean {
+        val version = ((head[4].toInt() and 0xFF) shl 8) or (head[5].toInt() and 0xFF)
+        if (version == 201) return true     // starší varianta, kterou DictReader nečte
+        if (version != 2 && version != 202) return false
+        return try {
+            DictReader.read(f.readBytes(), 1)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun importVoiceModel(uri: android.net.Uri) {
         val target = Voice.modelFile(this)
         target.parentFile?.mkdirs()
         val tmp = File(target.path + ".tmp")
         toast("Nahrávám model, chvíli to trvá…")
         Thread {
+            var unknown = false
             val msg = try {
-                contentResolver.openInputStream(uri)!!.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                val sha = java.security.MessageDigest.getInstance("SHA-256")
+                contentResolver.openInputStream(uri)!!.use { input ->
+                    java.security.DigestOutputStream(tmp.outputStream(), sha).use { input.copyTo(it, 1 shl 16) }
+                }
                 val head = ByteArray(4)
                 tmp.inputStream().use { it.read(head) }
                 if (!Voice.isWhisperModel(head)) {
                     tmp.delete()
                     "Tohle není model Whisper (ggml .bin)"
+                } else if (!Voice.isKnownModel(sha.digest().joinToString("") { "%02x".format(it) })) {
+                    unknown = true
+                    ""
                 } else {
-                    Voice.release()
-                    target.delete()
-                    tmp.renameTo(target)
-                    t("Hlasový model přidán (%1\$d MB)", target.length() / 1_000_000)
+                    installModel(tmp, target)
                 }
             } catch (e: Exception) {
                 tmp.delete()
                 t("Model se nepodařilo nahrát: %1\$s", e.message)
             }
             runOnUiThread {
-                toast(msg)
-                if (section == Section.DATA) showSection(Section.DATA)
+                if (unknown) {
+                    askUnknownModel(tmp, target)
+                } else {
+                    toast(msg)
+                    if (section == Section.DATA) showSection(Section.DATA)
+                }
             }
         }.start()
+    }
+
+    private fun installModel(tmp: File, target: File): String {
+        Voice.release()
+        target.delete()
+        tmp.renameTo(target)
+        return t("Hlasový model přidán (%1\$d MB)", target.length() / 1_000_000)
+    }
+
+    /** Model, který není mezi oficiálními (upravený, jinak převedený) – jen po potvrzení. */
+    private fun askUnknownModel(tmp: File, target: File) {
+        if (isFinishing) {
+            tmp.delete()
+            return
+        }
+        var use = false
+        AlertDialog.Builder(this)
+            .setTitle(t("Neznámý hlasový model"))
+            .setMessage(t("Soubor není mezi oficiálními modely whisper.cpp. Použij ho, jen když víš, odkud je – podvržený soubor by mohl klávesnici napadnout."))
+            .setPositiveButton(t("Přesto použít")) { _, _ -> use = true }
+            .setNegativeButton(t("Zrušit"), null)
+            .setOnDismissListener {
+                if (use) toast(installModel(tmp, target)) else tmp.delete()
+                if (section == Section.DATA) showSection(Section.DATA)
+            }
+            .show()
     }
 
     private fun askMic() {
@@ -642,7 +688,60 @@ class MainActivity : Activity() {
         )
     }
 
+    /** Heslo pro právě ukládanou zálohu ("" = bez šifrování, null = nic se neexportuje). */
+    private var exportPassword: String? = null
+
+    private fun passwordField(hintText: String) = EditText(this).apply {
+        hint = t(hintText)
+        setSingleLine()
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+    }
+
+    private fun passwordBox(vararg fields: EditText) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        val p = (20 * resources.displayMetrics.density).toInt()
+        setPadding(p, p / 2, p, 0)
+        fields.forEach { addView(it) }
+    }
+
+    /** Záloha s heslem (šifrovaná), nebo výslovně bez něj. */
+    private fun askExport() {
+        val first = passwordField("Heslo zálohy")
+        val second = passwordField("Heslo zálohy znovu")
+        AlertDialog.Builder(this)
+            .setTitle(t("Zašifrovat zálohu?"))
+            .setMessage(t("V záloze je i připnutá schránka, zkratky a slova, která píšeš. S heslem ji nikdo cizí neotevře. Zapomenuté heslo obnovit nejde."))
+            .setView(passwordBox(first, second))
+            .setPositiveButton(t("Zašifrovat")) { _, _ ->
+                val p = first.text.toString()
+                when {
+                    p.length < 8 -> toast("Heslo zálohy musí mít aspoň 8 znaků")
+                    p != second.text.toString() -> toast("Hesla se neshodují")
+                    else -> createBackup(p)
+                }
+            }
+            .setNeutralButton(t("Bez hesla")) { _, _ -> createBackup("") }
+            .setNegativeButton(t("Zrušit"), null)
+            .show()
+    }
+
+    private fun createBackup(password: String) {
+        exportPassword = password
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream")
+            .putExtra(Intent.EXTRA_TITLE, "pekey-zaloha.pekey")
+        startActivityForResult(i, REQ_EXPORT)
+    }
+
     private fun exportData(uri: android.net.Uri) {
+        val password = exportPassword
+        exportPassword = null
+        if (password == null) {
+            // Android mezitím obrazovku ukončil a heslo se ztratilo – radši nic než nešifrovaná záloha
+            toast("Export se přerušil, zkus to znovu")
+            return
+        }
         try {
             val json = org.json.JSONObject()
             json.put("format", "pekey-backup-1")
@@ -652,7 +751,9 @@ class MainActivity : Activity() {
             json.put("pinned", clipPrefs.getString("pinned", "") ?: "")
             val emojiPrefs = getSharedPreferences("pekey_emoji", MODE_PRIVATE)
             json.put("emoji", emojiPrefs.getString("recent", "") ?: "")
-            contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toString().toByteArray()) }
+            val plain = json.toString().toByteArray()
+            val out = if (password.isEmpty()) plain else BackupCrypto.encrypt(plain, password)
+            contentResolver.openOutputStream(uri, "wt")!!.use { it.write(out) }
             toast("Data uložena")
         } catch (e: Exception) {
             toast(t("Export se nepodařil: %1\$s", e.message))
@@ -661,7 +762,34 @@ class MainActivity : Activity() {
 
     private fun importData(uri: android.net.Uri) {
         try {
-            val text = contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+            val data = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            if (BackupCrypto.isEncrypted(data)) askImportPassword(data)
+            else importText(data.toString(Charsets.UTF_8))
+        } catch (e: Exception) {
+            toast(t("Import se nepodařil: %1\$s", e.message))
+        }
+    }
+
+    private fun askImportPassword(data: ByteArray) {
+        val field = passwordField("Heslo zálohy")
+        AlertDialog.Builder(this)
+            .setTitle(t("Heslo zálohy"))
+            .setView(passwordBox(field))
+            .setPositiveButton(t("Importovat")) { _, _ ->
+                val plain = try {
+                    BackupCrypto.decrypt(data, field.text.toString())
+                } catch (_: Exception) {
+                    null
+                }
+                if (plain == null) toast("Špatné heslo nebo poškozená záloha")
+                else importText(plain.toString(Charsets.UTF_8))
+            }
+            .setNegativeButton(t("Zrušit"), null)
+            .show()
+    }
+
+    private fun importText(text: String) {
+        try {
             val json = org.json.JSONObject(text)
             if (json.optString("format") != "pekey-backup-1") {
                 toast("Tohle není záloha Pekey")
