@@ -344,7 +344,7 @@ class GestureEngine(private val ctx: Context) {
                     val full = letters[id]
                     val l = if (k == full.size) full else full.copyOf(k)
                     val len = if (k == full.size) idealLength[id] else pathLength(l)
-                    if (abs(userLength - len) > LENGTH_THRESHOLD * radius) continue
+                    if (abs(userLength - len) > LENGTH_THRESHOLD * radius + LENGTH_REL * len) continue
                     var score = Double.NEGATIVE_INFINITY
                     for (ideal in idealPaths(l)) {
                         val sampled = ideal.resample(SAMPLES)
@@ -398,7 +398,7 @@ class GestureEngine(private val ctx: Context) {
                 for (s in starts) for (e in ends) {
                     val ids = byEnds[pair(s, e)] ?: continue
                     for (id in ids) {
-                        if (abs(userLength - idealLength[id]) > LENGTH_THRESHOLD * radius) continue
+                        if (abs(userLength - idealLength[id]) > LENGTH_THRESHOLD * radius + LENGTH_REL * idealLength[id]) continue
                         var score = Double.NEGATIVE_INFINITY
                         for (ideal in idealPaths(letters[id])) {
                             val sampled = ideal.resample(SAMPLES)
@@ -440,7 +440,11 @@ class GestureEngine(private val ctx: Context) {
         private fun nearestKeys(x: Float, y: Float): List<Int> =
             keyCodes.sortedBy { dist(centerX[it]!!, centerY[it]!!, x, y) }.take(2)
 
-        /** Ideální dráha přes středy kláves; u zdvojených písmen i varianta se smyčkou. */
+        /**
+         * Ideální dráha přes středy kláves; u zdvojených písmen i varianta se smyčkou.
+         * Ke každé ještě zaoblená varianta: rychlý tah přes středy kláves zaobluje rohy a bod po
+         * bodu se pak s ostrou dráhou rozjede (dlouhá slova). Bere se lepší shoda.
+         */
         private fun idealPaths(l: IntArray): List<Path> {
             val plain = Path()
             val loops = Path()
@@ -463,7 +467,25 @@ class GestureEngine(private val ctx: Context) {
                 }
                 prev = c
             }
-            return if (hasLoops) listOf(plain, loops) else listOf(plain)
+            return if (hasLoops) listOf(plain, loops, rounded(plain), rounded(loops))
+            else listOf(plain, rounded(plain))
+        }
+
+        /** Jedno kolo Chaikinova zaoblení: roh se nahradí dvěma body na sousedních úsecích. */
+        private fun rounded(p: Path): Path {
+            if (p.size < 3) return p
+            val q = Path(p.size * 2)
+            q.add(p.xs[0], p.ys[0])
+            for (i in 0 until p.size - 1) {
+                val ax = p.xs[i]
+                val ay = p.ys[i]
+                val bx = p.xs[i + 1]
+                val by = p.ys[i + 1]
+                q.add(ax + (bx - ax) * CORNER_CUT, ay + (by - ay) * CORNER_CUT)
+                q.add(ax + (bx - ax) * (1 - CORNER_CUT), ay + (by - ay) * (1 - CORNER_CUT))
+            }
+            q.add(p.xs[p.size - 1], p.ys[p.size - 1])
+            return q
         }
 
         private fun shapeDistance(a: Path, b: Path): Float {
@@ -591,8 +613,11 @@ class GestureEngine(private val ctx: Context) {
     }
 
     private companion object {
-        /** Kolik nejčastějších slov ze slovníku se použije pro gesta. */
-        const val MAX_WORDS = 150_000
+        /**
+         * Kolik nejčastějších slov ze slovníku se použije pro gesta: prakticky celý slovník
+         * (český má 354 000 slov), aby gesto našlo i vzácná dlouhá slova jako klasické psaní.
+         */
+        const val MAX_WORDS = 400_000
 
         /** Slovník druhého jazyka pro gesta: jen nejčastější slova (rychlost a paměť). */
         const val SECOND_MAX_WORDS = 60_000
@@ -624,17 +649,28 @@ class GestureEngine(private val ctx: Context) {
         const val END_STD = 0.5f
         const val END_WEIGHT = 1.0
 
-        /** Náhled během tahu: kolik nejčastějších slov se hledá podle začátku. */
-        const val PREFIX_WORDS = 40_000
+        /** Náhled během tahu: kolik nejčastějších slov se hledá podle začátku (dřív 40 000). */
+        const val PREFIX_WORDS = 100_000
 
         /** Náhled během tahu: penalizace slova, které tah ještě nedokončil (tools/gesta/sim8.py: s 1,0 celé tahy nic neztratí, s 0 je „já“ → „jako“). */
         const val COMPLETION_PENALTY = 1.0
 
-        /** Váha logaritmu četnosti slova proti shodě tvaru a polohy tahu. */
-        const val FREQ_WEIGHT = 2.5
+        /**
+         * Váha logaritmu četnosti slova proti shodě tvaru a polohy tahu. Testovací stojan
+         * se skutečným kódem (tools/gesta/stojan): 1,2 lepší než 2,5 u přesných i nepřesných tahů.
+         */
+        const val FREQ_WEIGHT = 1.2
 
-        /** Povolený rozdíl délek dráhy, v násobcích velikosti klávesy. */
+        /**
+         * Povolený rozdíl délek dráhy: THRESHOLD velikostí klávesy + REL délky slova. Rychlý tah
+         * zaobluje rohy, takže dráha dlouhého slova vyjde o hodně kratší než ideální; s pevnou
+         * mezí se správné slovo vůbec neporovnalo.
+         */
         const val LENGTH_THRESHOLD = 8.42f
+        const val LENGTH_REL = 0.25f
+
+        /** Zaoblená varianta ideální dráhy (Chaikin): kolik se odřízne z každého úseku u rohu. */
+        const val CORNER_CUT = 0.25f
 
         /** Rozptyl tvaru (pro normalizované dráhy). FlorisBoard: 22,08 při 200 bodech. */
         const val SHAPE_STD = 22.08f * SAMPLES / 200f
