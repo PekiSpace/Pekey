@@ -139,7 +139,10 @@ for i in $(seq 1 60); do
     [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break
     sleep 3
 done
-sleep 15
+# Okno „Aplikace UI systému nereaguje“ by zakrylo testovací pole (pomalý emulátor bez GPU):
+# hlášky o nereagujících aplikacích skrýt a nechat systém po restartu doběhnout.
+adb shell settings put global hide_error_dialogs 1
+sleep 40
 adb shell input keyevent 82
 log "Jazyk systému: $(adb shell getprop persist.sys.locale | tr -d '\r')"
 adb shell settings put system accelerometer_rotation 0
