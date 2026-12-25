@@ -85,8 +85,26 @@ field_text() {
         | awk -v h="$1" '{ if ($0 == h) print ""; else print }'   # prázdné pole ukazuje nápovědu
 }
 
+# Okno „… nereaguje“ (pomalý emulátor, nejčastěji UI systému po restartu) zakryje pole:
+# klepnout na „Počkat“ / „Wait“, dokud tam je.
+dismiss_anr() {
+    local i xml b
+    for i in 1 2 3 4 5; do
+        adb shell uiautomator dump /sdcard/anr.xml >/dev/null 2>&1
+        xml=$(adb exec-out cat /sdcard/anr.xml 2>/dev/null)
+        b=$(echo "$xml" | grep -o 'text="\(Počkat\|Wait\)"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -1 \
+            | sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/')
+        [ -z "$b" ] && return 0
+        log "    (okno „nereaguje“ – Počkat)"
+        set -- $b
+        adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+        sleep 3
+    done
+}
+
 focus_field() {
     local xy
+    dismiss_anr
     xy=$(field_xy "$1")
     [ -z "$xy" ] && { log "    ! pole $1 nenalezeno"; return 1; }
     adb shell input tap $xy
@@ -144,6 +162,7 @@ done
 adb shell settings put global hide_error_dialogs 1
 sleep 40
 adb shell input keyevent 82
+dismiss_anr
 log "Jazyk systému: $(adb shell getprop persist.sys.locale | tr -d '\r')"
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 0
