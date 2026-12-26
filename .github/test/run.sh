@@ -67,7 +67,8 @@ glide() {
         printf " input motionevent UP %d %d", $(2*n-1), $(2*n)
     }')
     adb shell "$cmd"
-    sleep 1.5
+    # gesta hledají v celém slovníku (od 1.49): na pomalém emulátoru chvíli trvá
+    sleep 3
 }
 
 # poloha pole podle popisu (content-desc)
@@ -270,20 +271,24 @@ note "čárka a mezera" text
 clear_field
 glide "ahoj"
 note "gesto ahoj" text
+shot "03-gesto-ahoj"
 shot 04-gesto-ahoj
 
 clear_field
 glide "dobry"
 note "gesto dobry" text
+shot "03-gesto-dobry"
 
 clear_field
 glide "pekne"
 note "gesto pekne" text
+shot "03-gesto-pekne"
 
 for w in dekuji zitra prosim jak mas mam jsi tak pak den; do
     clear_field
     glide "$w"
     note "gesto $w" text
+    shot "03-gesto-$w"
 done
 
 # podržení klávesy (diakritika)
