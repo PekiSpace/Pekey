@@ -55,12 +55,18 @@ fun main(args: Array<String>) {
     val idx = GE.Index("cs", DictReader.read(data, maxWords), geometry())
     println("index ${System.currentTimeMillis() - t0} ms")
     val rnd = Random(7)
+    var nsPrefix = 0L; var nsClassify = 0L; var calls = 0
     for (w in words) {
         var okFinal = 0; var okPrev = 0; var example = ""
         for (t in 0 until trials) {
             val (x, y) = gesture(w, noise, rnd)
+            val t1 = System.nanoTime()
             val prev = idx.classifyPrefix(x, y, 8)
-            val fin = merge(idx.classify(x, y, 8), prev, 8)
+            val t2 = System.nanoTime()
+            val cls = idx.classify(x, y, 8)
+            val t3 = System.nanoTime()
+            nsPrefix += t2 - t1; nsClassify += t3 - t2; calls++
+            val fin = merge(cls, prev, 8)
             if (fin.firstOrNull()?.first == w) okFinal++
             if (prev.firstOrNull()?.first == w) okPrev++
             if (t == 0) example = "náhled ${prev.take(3).map { it.first }} | konec ${fin.take(3).map { it.first }}"
@@ -71,4 +77,5 @@ fun main(args: Array<String>) {
     var a = 0; var c = 0; var n = 0
     for ((k, b) in byLen) { println("délka ${k}–${k + 2}: konec ${100 * b[0] / b[2]} %, náhled ${100 * b[1] / b[2]} %  (${b[2]})"); a += b[0]; c += b[1]; n += b[2] }
     println("celkem: konec ${100.0 * a / n} %, náhled ${100.0 * c / n} %")
+    println("čas na gesto: náhled %.1f ms, konec %.1f ms".format(nsPrefix / 1e6 / calls, nsClassify / 1e6 / calls))
 }

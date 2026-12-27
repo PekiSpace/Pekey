@@ -614,10 +614,10 @@ class GestureEngine(private val ctx: Context) {
 
     private companion object {
         /**
-         * Kolik nejčastějších slov ze slovníku se použije pro gesta: prakticky celý slovník
-         * (český má 354 000 slov), aby gesto našlo i vzácná dlouhá slova jako klasické psaní.
+         * Kolik nejčastějších slov ze slovníku se použije pro gesta. 1.49 brala celý slovník
+         * (400 000) a gesta byla na telefonu znát pomalá; vzácná slova se pak píšou ťukáním.
          */
-        const val MAX_WORDS = 400_000
+        const val MAX_WORDS = 150_000
 
         /** Slovník druhého jazyka pro gesta: jen nejčastější slova (rychlost a paměť). */
         const val SECOND_MAX_WORDS = 60_000
@@ -649,8 +649,11 @@ class GestureEngine(private val ctx: Context) {
         const val END_STD = 0.5f
         const val END_WEIGHT = 1.0
 
-        /** Náhled během tahu: kolik nejčastějších slov se hledá podle začátku (dřív 40 000). */
-        const val PREFIX_WORDS = 100_000
+        /**
+         * Náhled během tahu: kolik nejčastějších slov se hledá podle začátku. Počítá se při
+         * každém pohybu prstu, proto málo (1.49: 100 000 bylo pomalé).
+         */
+        const val PREFIX_WORDS = 40_000
 
         /** Náhled během tahu: penalizace slova, které tah ještě nedokončil (tools/gesta/sim8.py: s 1,0 celé tahy nic neztratí, s 0 je „já“ → „jako“). */
         const val COMPLETION_PENALTY = 1.0
@@ -664,10 +667,11 @@ class GestureEngine(private val ctx: Context) {
         /**
          * Povolený rozdíl délek dráhy: THRESHOLD velikostí klávesy + REL délky slova. Rychlý tah
          * zaobluje rohy, takže dráha dlouhého slova vyjde o hodně kratší než ideální; s pevnou
-         * mezí se správné slovo vůbec neporovnalo.
+         * mezí se správné slovo vůbec neporovnalo. REL 0,1 (1.49: 0,25 – přesnější o pár procent,
+         * ale víc kandidátů a pomalejší).
          */
         const val LENGTH_THRESHOLD = 8.42f
-        const val LENGTH_REL = 0.25f
+        const val LENGTH_REL = 0.1f
 
         /** Zaoblená varianta ideální dráhy (Chaikin): kolik se odřízne z každého úseku u rohu. */
         const val CORNER_CUT = 0.25f

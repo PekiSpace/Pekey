@@ -2,8 +2,8 @@
 # Testovací stojan pro gesta se skutečným kódem aplikace.
 #
 #   tools/gesta/stojan/stojan.sh [MAX_SLOV] [ŠUM] [POKUSŮ] [@SOUBOR | slovo ...]
-#   např.  tools/gesta/stojan/stojan.sh 400000 0.15 3 @tools/gesta/stojan/slova_dlouha.txt
-#          CH=1 tools/gesta/stojan/stojan.sh 400000 0.15 5 vyskakovací velvyslanci
+#   např.  tools/gesta/stojan/stojan.sh 150000 0.15 3 @tools/gesta/stojan/slova_dlouha.txt
+#          CH=1 tools/gesta/stojan/stojan.sh 150000 0.15 5 vyskakovací velvyslanci
 #
 # Bez CH se pustí CH=0, 1, 2 (ostré, rychlý tah, víc zaoblený) a vypíše se průměr.
 # Potřebuje java a kotlinc (KOTLINC=/cesta/k/kotlinc, výchozí kotlinc v PATH).
@@ -31,7 +31,7 @@ P
 cp "$SRC/DictReader.kt" "$OUT/"
 "${KOTLINC:-kotlinc}" -nowarn "$OUT/GE.kt" "$OUT/DictReader.kt" "$HERE/Stojan.kt" -include-runtime -d "$OUT/stojan.jar" 2>&1 | grep -v '^Picked' || true
 DICT="$ROOT/app/src/main/assets/dicts/main_cs.dict"
-run() { java -Xmx2g -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -jar "$OUT/stojan.jar" "$DICT" "${1:-400000}" "${2:-0.15}" "${3:-3}" "${@:4}" 2>&1 | grep -v '^Picked'; }
+run() { java -Xmx2g -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -jar "$OUT/stojan.jar" "$DICT" "${1:-150000}" "${2:-0.15}" "${3:-3}" "${@:4}" 2>&1 | grep -v '^Picked'; }
 if [ -n "$CH" ]; then
     run "$@"
 else
