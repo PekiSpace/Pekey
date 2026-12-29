@@ -22,6 +22,7 @@ object Prefs {
     const val CORRECT_MILD = "mild"
     const val CORRECT_STRONG = "strong"
     const val PREDICT = "predict"
+    const val SENTENCE_MODEL = "sentence_model"
     const val GESTURE_LIB = "gesture_lib"
     const val SWEET_SPOTS = "sweet_spots"
     const val NUMBER_ROW = "number_row"
@@ -93,6 +94,9 @@ object Prefs {
         }
     }
     fun predict(ctx: Context): Boolean = of(ctx).getBoolean(PREDICT, true)
+
+    /** Předpověď dalšího slova z celé věty malým jazykovým modelem (jen čeština). */
+    fun sentenceModel(ctx: Context): Boolean = of(ctx).getBoolean(SENTENCE_MODEL, true)
 
     /** Emoji ke slovu v liště návrhů (pivo → 🍺). */
     const val EMOJI_SUGGEST = "emoji_suggest"

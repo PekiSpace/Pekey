@@ -49,6 +49,13 @@ class PekeyService : InputMethodService() {
     private var autocorrectStrong = false
     private var predictOn = true
 
+    /** Předpověď z celé věty malým jazykovým modelem (NextWordModel, jen čeština). */
+    private var sentenceModelOn = true
+
+    /** Model se načítá na pozadí po startu; do té doby předpověď jen ze slovníku. */
+    @Volatile
+    private var sentenceModel: NextWordModel? = null
+
     /**
      * Místa ťuknutí u písmen rozepsaného slova (souřadnice klávesnice, -1 = neznámé).
      * Platí jen pro slovo [tapWord]; když se rozepsané slovo změní jinak než psaním
@@ -89,6 +96,11 @@ class PekeyService : InputMethodService() {
         suggester = Suggester(this)
         gestures = GestureEngine(this)
         userWords = UserWords.get(this)
+        Thread {
+            sentenceModel = runCatching {
+                NextWordModel.load(assets.open(NextWordModel.ASSET).use { it.readBytes() })
+            }.getOrNull()
+        }.apply { name = "pekey-model"; isDaemon = true }.start()
         Prefs.of(this).registerOnSharedPreferenceChangeListener(prefsListener)
         clipboard?.addPrimaryClipChangedListener(clipListener)
     }
@@ -149,6 +161,7 @@ class PekeyService : InputMethodService() {
         autocorrectOn = level != Prefs.CORRECT_OFF && !quietField
         autocorrectStrong = level == Prefs.CORRECT_STRONG
         predictOn = Prefs.predict(this)
+        sentenceModelOn = Prefs.sentenceModel(this)
         pushLanguage()
         view?.applySettings(Prefs.look(this))
     }
@@ -907,7 +920,37 @@ class PekeyService : InputMethodService() {
         if (!c.isLetter()) return Suggester.WordContext.NONE
         var j = i
         while (j > 0 && (text[j - 1].isLetter() || text[j - 1] == '\'' || text[j - 1] == '-')) j--
-        return Suggester.WordContext(text.substring(j, i), false)
+        // slovo před ním (jen přes mezery, ne přes čárku či tečku) pro osobní trojice
+        var k = j
+        while (k > 0 && text[k - 1] == ' ') k--
+        var prev2: String? = null
+        if (k < j && k > 0 && text[k - 1].isLetter()) {
+            var m = k
+            while (m > 0 && (text[m - 1].isLetter() || text[m - 1] == '\'' || text[m - 1] == '-')) m--
+            // začátek textu nebo mezera před ním: celé slovo (jinak bylo useknuté oknem)
+            if (m > 0) prev2 = text.substring(m, k)
+        }
+        return Suggester.WordContext(text.substring(j, i), false, prev2)
+    }
+
+    /** Slova aktuální věty před kurzorem (malými písmeny), pro model celé věty. */
+    private fun sentenceWords(ic: InputConnection): List<String> {
+        var text = ic.getTextBeforeCursor(SENTENCE_LOOKBACK, 0)?.toString() ?: return emptyList()
+        if (composing.isNotEmpty() && text.endsWith(composing.toString())) {
+            text = text.substring(0, text.length - composing.length)
+        }
+        val end = text.indexOfLast { it == '.' || it == '!' || it == '?' || it == '…' || it == '\n' }
+        val sentence = if (end >= 0) text.substring(end + 1) else text
+        val words = WORD_RE.findAll(sentence).map { it.value.lowercase() }.toList()
+        // okno mohlo useknout první slovo
+        return if (end < 0 && text.length >= SENTENCE_LOOKBACK && words.isNotEmpty()) words.drop(1) else words
+    }
+
+    /** Slovo z modelu (malými písmeny) ve tvaru ze slovníku: „prahy“ → „Prahy“. */
+    private fun dictCase(w: String, lang: String?): String {
+        if (suggester.isKnown(w, lang, true) == true) return w
+        val cap = w.replaceFirstChar { it.uppercase() }
+        return if (suggester.isKnown(cap, lang, true) == true) cap else w
     }
 
     /** Lišta ukazuje předpověď dalšího slova (ne návrhy k rozepsanému slovu). */
@@ -934,7 +977,7 @@ class PekeyService : InputMethodService() {
             suggester.isKnown(context.prevWord, second, true) == true
         ) second else currentLanguage()
         // v adrese a e-mailu jen schránka, žádné předpovídání dalšího slova
-        val candidates = if (addressField) emptyList() else rankPredictions(context, predLang)
+        val candidates = if (addressField) emptyList() else rankPredictions(context, predLang, ic)
         for (w in candidates) {
             if (list.size < 3 && list.none { it.equals(w, ignoreCase = true) }) list.add(w)
         }
@@ -948,17 +991,40 @@ class PekeyService : InputMethodService() {
      * v jednom pořadí. Dvojici, kterou píšeš často, dá dopředu; jednou napsaná
      * dvojice jen poskočí. Slova, která píšeš často, dostanou malé zvýhodnění.
      */
-    private fun rankPredictions(context: Suggester.WordContext, predLang: String?): List<String> {
+    private fun rankPredictions(
+        context: Suggester.WordContext,
+        predLang: String?,
+        ic: InputConnection
+    ): List<String> {
         val lang = langKey()
         val fromDict = suggester.predict(predLang, context, PREDICT_CANDIDATES)
-        val own = userWords.nextFor(context.prevWord, lang, PREDICT_CANDIDATES)
-            .map { if (context.sentenceStart) it.replaceFirstChar { c -> c.uppercase() } else it }
-        val all = (fromDict + own).distinctBy { it.lowercase() }
+        val startCase = { w: String -> if (context.sentenceStart) w.replaceFirstChar { c -> c.uppercase() } else w }
+        val own = (userWords.nextFor3(context.prev2, context.prevWord, lang, PREDICT_CANDIDATES) +
+            userWords.nextFor(context.prevWord, lang, PREDICT_CANDIDATES)).map(startCase)
+        // model celé věty (jen čeština): jeho pravděpodobnost je základ, slovník přidá za pořadí
+        val model = sentenceModel.takeIf {
+            sentenceModelOn && (predLang ?: lang).lowercase().startsWith("cs")
+        }
+        val scores = model?.let { runCatching { it.score(sentenceWords(ic)) }.getOrNull() }
+        val fromModel = scores?.top(LM_CANDIDATES)
+            ?.map { startCase(dictCase(it.first, predLang)) }
+            ?.filter { Character.isLetter(it.codePointAt(0)) }
+            ?: emptyList()
+        val all = (fromDict + own + fromModel).distinctBy { it.lowercase() }
         return all.map { w ->
             val i = fromDict.indexOfFirst { it.equals(w, ignoreCase = true) }
-            var score = if (i >= 0) -i * PREDICT_RANK_STEP else PREDICT_OWN_BASE
+            var score = if (scores != null) {
+                (scores.of(w) ?: LM_UNKNOWN).toDouble() + (if (i >= 0) (PREDICT_CANDIDATES - i) * LM_DICT_STEP else 0.0)
+            } else {
+                if (i >= 0) -i * PREDICT_RANK_STEP else PREDICT_OWN_BASE
+            }
             val paired = userWords.pairCount(context.prevWord, w, lang)
+            val tripled = userWords.tripleCount(context.prev2, context.prevWord, w, lang)
+            // tvoje slovo, které model skoro nezná, startuje jako dřív bez modelu (OWN_BASE):
+            // nejlepší návrh modelu + slovníku vychází kolem 0, stejně jako první místo slovníku
+            if (scores != null && (paired > 0 || tripled > 0)) score = maxOf(score, PREDICT_OWN_BASE)
             if (paired > 0) score += PREDICT_PAIR_BONUS + PREDICT_PAIR_LOG * Math.log(paired.toDouble())
+            if (tripled > 0) score += PREDICT_TRIPLE_BONUS + PREDICT_TRIPLE_LOG * Math.log(tripled.toDouble())
             val used = userWords.usageOf(w, lang)
             if (used > 0) score += minOf(PREDICT_USAGE_MAX, PREDICT_USAGE_WEIGHT * Math.log(1.0 + used))
             w to score
@@ -1007,7 +1073,9 @@ class PekeyService : InputMethodService() {
         // četnost i u slov z gest (jako Gboard): slovo, které jsi nechal a psal dál,
         // je to, co jsi chtěl. Smazané nebo nahrazené návrhem se sem nedostane.
         userWords.use(word, langKey())
-        userWords.usePair(wordContext(ic).prevWord, word, langKey())
+        val ctx = wordContext(ic)
+        userWords.usePair(ctx.prevWord, word, langKey())
+        userWords.useTriple(ctx.prev2, ctx.prevWord, word, langKey())
         userWords.record(word, langKey(), knownAny(word))
     }
 
@@ -1169,7 +1237,9 @@ class PekeyService : InputMethodService() {
                 userWords.record(word, lang, known)
             }
             userWords.use(word, lang)
-            userWords.usePair(wordContext(ic).prevWord, word, lang)
+            val ctx = wordContext(ic)
+            userWords.usePair(ctx.prevWord, word, lang)
+            userWords.useTriple(ctx.prev2, ctx.prevWord, word, lang)
         }
         if (composing.isEmpty()) {
             // předpověď: slovo za mezerou; kdyby mezera chyběla, doplní se
@@ -1214,7 +1284,8 @@ class PekeyService : InputMethodService() {
 
     /** Kontext pro gesto: předchozí slovo je i to, které je ještě rozepsané (předchozí gesto). */
     private fun gestureContext(ic: InputConnection): Suggester.WordContext =
-        if (composing.isNotEmpty()) Suggester.WordContext(composing.toString(), false) else wordContext(ic)
+        if (composing.isNotEmpty()) Suggester.WordContext(composing.toString(), false, wordContext(ic).prevWord)
+        else wordContext(ic)
 
     /** Plovoucí náhled slova během tahu (jako Gboard): celé slovo podle dosavadní dráhy; počítá se jen jeden naráz. */
     private fun onGestureMove(xs: FloatArray, ys: FloatArray, count: Int) {
@@ -1292,6 +1363,8 @@ class PekeyService : InputMethodService() {
             // vlastní dvojice (po „Karlových“ jsi už vybral „varů“): silné zvýhodnění
             val paired = userWords.pairCount(context.prevWord, w, lang)
             if (paired > 0) score += minOf(PAIR_BONUS_MAX, PAIR_BONUS + Math.log(paired.toDouble()))
+            val tripled = userWords.tripleCount(context.prev2, context.prevWord, w, lang)
+            if (tripled > 0) score += minOf(TRIPLE_BONUS_MAX, TRIPLE_BONUS + Math.log(tripled.toDouble()))
             w to score
         }.sortedByDescending { it.second }.map { it.first }
     }
@@ -1316,6 +1389,8 @@ class PekeyService : InputMethodService() {
             if (used > 0) score += minOf(TYPED_USAGE_MAX, TYPED_USAGE_WEIGHT * Math.log(1.0 + used))
             val paired = userWords.pairCount(context.prevWord, w, lang)
             if (paired > 0) score += minOf(TYPED_PAIR_MAX, TYPED_PAIR_BONUS + Math.log(paired.toDouble()))
+            val tripled = userWords.tripleCount(context.prev2, context.prevWord, w, lang)
+            if (tripled > 0) score += minOf(TRIPLE_BONUS_MAX, TRIPLE_BONUS + Math.log(tripled.toDouble()))
             w to score
         }.sortedByDescending { it.second }.map { it.first }
     }
@@ -1783,6 +1858,24 @@ class PekeyService : InputMethodService() {
         const val PREDICT_PAIR_LOG = 1.2
         const val PREDICT_USAGE_WEIGHT = 0.3
         const val PREDICT_USAGE_MAX = 1.0
+
+        /** Osobní trojice (dvě předchozí slova → slovo) navíc k dvojici. */
+        const val PREDICT_TRIPLE_BONUS = 2.0
+        const val PREDICT_TRIPLE_LOG = 1.2
+        const val TRIPLE_BONUS = 1.0
+        const val TRIPLE_BONUS_MAX = 2.0
+
+        /**
+         * Model celé věty: základ je log pravděpodobnosti z modelu, slovo z předpovědi slovníku
+         * přidá STEP za každé místo od konce jeho seznamu. Slovo, které model nezná, dostane
+         * UNKNOWN. Měřeno tools/lm (beletrie mimo trénink): slovník 13,5 %, model 16,1 %,
+         * model + slovník 17,0 % dalších slov mezi 3 návrhy.
+         */
+        const val LM_CANDIDATES = 10
+        const val LM_DICT_STEP = 0.25
+        const val LM_UNKNOWN = -15f
+        const val SENTENCE_LOOKBACK = 300
+        private val WORD_RE = Regex("[\\p{L}][\\p{L}'’-]*")
         const val TYPED_PAIR_BONUS = 2.0
         const val TYPED_PAIR_MAX = 3.5
 

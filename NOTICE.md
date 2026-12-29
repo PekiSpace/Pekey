@@ -13,6 +13,11 @@ Přibalené jsou jen slovníky češtiny a angličtiny. Další jazyky (němčin
 ukrajinština) mají rozložení kláves a slovník se k nim nahraje v nastavení (např. experimentální slovníky
 z projektu Helium314/aosp-dictionaries).
 
+Předpověď z celé věty používá malý jazykový model (`assets/lm/cs_lm.bin`) natrénovaný
+v `tools/lm/` na korpusech Universal Dependencies: UD_Czech-PDT a UD_Czech-FicTree (CC BY-NC-SA 4.0),
+UD_Czech-CAC, -CLTT a -PUD (CC BY-SA 4.0). Kvůli licenci NC se model nesmí použít komerčně.
+Ze stejných korpusů jsou i dvojice slov ve slovníku (`tools/slovnik/`).
+
 Hlasové zadávání používá knihovnu whisper.cpp (MIT, github.com/ggml-org/whisper.cpp); model Whisper si uživatel nahraje sám.
 
 Návrhy, opravy a předpověď slov používají otevřený nativní kód AOSP LatinIME (Apache License 2.0,

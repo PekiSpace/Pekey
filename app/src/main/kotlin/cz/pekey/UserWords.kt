@@ -30,6 +30,10 @@ class UserWords private constructor(ctx: Context) {
     private val pairsFile = File(ctx.filesDir, "word_pairs.txt")
     private val pairs = HashMap<String, Int>()
 
+    /** Osobní trojice slov (dvě předchozí → další) s počtem použití. */
+    private val triplesFile = File(ctx.filesDir, "word_triples.txt")
+    private val triples = HashMap<String, Int>()
+
     /** Zvyšuje se při každé změně; gesta podle něj poznají, že mají přestavět seznam. */
     @Volatile
     var version = 0
@@ -44,6 +48,7 @@ class UserWords private constructor(ctx: Context) {
         load()
         loadUsage()
         loadPairs()
+        loadTriples()
     }
 
     // ---- osobní dvojice slov ----
@@ -80,6 +85,58 @@ class UserWords private constructor(ctx: Context) {
             .take(limit)
             .map { it.key.substring(prefix.length) }
             .toList()
+    }
+
+    // ---- osobní trojice slov ----
+
+    private fun tripleKey(prev2: String, prev: String, word: String, lang: String) =
+        "$lang\t${prev2.lowercase()}\t${prev.lowercase()}\t${word.lowercase()}"
+
+    private fun isWordish(w: String) = w.all { it.isLetter() || it == '\'' || it == '-' }
+
+    /** Slovo [word] napsané nebo vybrané po „[prev2] [prev]“. */
+    @Synchronized
+    fun useTriple(prev2: String?, prev: String?, word: String, lang: String) {
+        if (prev2.isNullOrBlank() || prev.isNullOrBlank() || word.isBlank()) return
+        if (!isWordish(prev2) || !isWordish(prev) || !isWordish(word)) return
+        val k = tripleKey(prev2, prev, word, lang)
+        triples[k] = (triples[k] ?: 0) + 1
+        if (triples.size > MAX_TRIPLES) {
+            triples.entries.sortedBy { it.value }.take(triples.size - MAX_TRIPLES).map { it.key }
+                .forEach { triples.remove(it) }
+        }
+        scheduleUsageSave()
+    }
+
+    @Synchronized
+    fun tripleCount(prev2: String?, prev: String?, word: String, lang: String): Int =
+        if (prev2.isNullOrBlank() || prev.isNullOrBlank()) 0
+        else triples[tripleKey(prev2, prev, word, lang)] ?: 0
+
+    /** Slova, která po „[prev2] [prev]“ píšeš nejčastěji. */
+    @Synchronized
+    fun nextFor3(prev2: String?, prev: String?, lang: String, limit: Int): List<String> {
+        if (prev2.isNullOrBlank() || prev.isNullOrBlank()) return emptyList()
+        val prefix = "$lang\t${prev2.lowercase()}\t${prev.lowercase()}\t"
+        return triples.entries.asSequence()
+            .filter { it.key.startsWith(prefix) }
+            .sortedByDescending { it.value }
+            .take(limit)
+            .map { it.key.substring(prefix.length) }
+            .toList()
+    }
+
+    private fun loadTriples() {
+        runCatching {
+            if (!triplesFile.exists()) return
+            triplesFile.forEachLine { line ->
+                val p = line.split('\t')
+                if (p.size == 5) {
+                    val n = p[4].toIntOrNull() ?: return@forEachLine
+                    triples["${p[0]}\t${p[1]}\t${p[2]}\t${p[3]}"] = n
+                }
+            }
+        }
     }
 
     private fun loadPairs() {
@@ -152,10 +209,13 @@ class UserWords private constructor(ctx: Context) {
         saver.execute {
             // víc slov za sebou se uloží najednou
             runCatching { Thread.sleep(USAGE_SAVE_DELAY_MS) }
-            val (snapshot, pairSnapshot) = synchronized(this) {
+            val (snapshot, pairSnapshot, tripleSnapshot) = synchronized(this) {
                 usageSavePending = false
-                usage.entries.joinToString("\n") { "${it.key}\t${it.value}" } to
-                    pairs.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+                Triple(
+                    usage.entries.joinToString("\n") { "${it.key}\t${it.value}" },
+                    pairs.entries.joinToString("\n") { "${it.key}\t${it.value}" },
+                    triples.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+                )
             }
             runCatching {
                 val tmp = File(usageFile.path + ".tmp")
@@ -164,6 +224,9 @@ class UserWords private constructor(ctx: Context) {
                 val tmp2 = File(pairsFile.path + ".tmp")
                 tmp2.writeText(pairSnapshot)
                 tmp2.renameTo(pairsFile)
+                val tmp3 = File(triplesFile.path + ".tmp")
+                tmp3.writeText(tripleSnapshot)
+                tmp3.renameTo(triplesFile)
             }
         }
     }
@@ -252,7 +315,7 @@ class UserWords private constructor(ctx: Context) {
 
     // ---- záloha (export / import pro nový telefon) ----
 
-    /** Naučená slova, četnosti a dvojice jako text (sekce oddělené řádkem „#…“). */
+    /** Naučená slova, četnosti, dvojice a trojice jako text (sekce oddělené řádkem „#…“). */
     @Synchronized
     fun exportText(): String = buildString {
         append("#words\n")
@@ -261,6 +324,8 @@ class UserWords private constructor(ctx: Context) {
         usage.forEach { (k, v) -> append("$k\t$v\n") }
         append("#pairs\n")
         pairs.forEach { (k, v) -> append("$k\t$v\n") }
+        append("#triples\n")
+        triples.forEach { (k, v) -> append("$k\t$v\n") }
     }
 
     /** Přidá data ze zálohy; u slova, které už je, nechá vyšší počet. Vrací počet slov. */
@@ -296,6 +361,11 @@ class UserWords private constructor(ctx: Context) {
                     val k = "${p[0]}\t${p[1]}\t${p[2]}"
                     pairs[k] = maxOf(pairs[k] ?: 0, n)
                 }
+                "#triples" -> if (p.size == 5) {
+                    val n = p[4].toIntOrNull() ?: return@forEach
+                    val k = "${p[0]}\t${p[1]}\t${p[2]}\t${p[3]}"
+                    triples[k] = maxOf(triples[k] ?: 0, n)
+                }
             }
         }
         usageVersion++
@@ -309,6 +379,7 @@ class UserWords private constructor(ctx: Context) {
         entries.clear()
         usage.clear()
         pairs.clear()
+        triples.clear()
         usageVersion++
         scheduleUsageSave()
         changed()
@@ -358,6 +429,7 @@ class UserWords private constructor(ctx: Context) {
         private const val MAX_ENTRIES = 5000
         private const val MAX_USAGE = 5000
         private const val MAX_PAIRS = 10000
+        private const val MAX_TRIPLES = 20000
         private const val USAGE_SAVE_DELAY_MS = 3000L
         private const val MIN_LEN = 2
         private const val MAX_LEN = 32

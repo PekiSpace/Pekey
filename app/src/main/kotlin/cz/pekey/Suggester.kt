@@ -119,7 +119,8 @@ class Suggester(private val ctx: Context) {
      * Co stojí před kurzorem: předchozí slovo, nebo začátek věty.
      * NONE = žádný použitelný kontext (třeba po čárce nebo uprostřed čísla).
      */
-    class WordContext(val prevWord: String?, val sentenceStart: Boolean) {
+    /** [prev2] = slovo před předchozím (jen pro osobní trojice), null když není. */
+    class WordContext(val prevWord: String?, val sentenceStart: Boolean, val prev2: String? = null) {
         companion object {
             val NONE = WordContext(null, false)
         }

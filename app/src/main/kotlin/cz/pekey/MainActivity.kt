@@ -378,6 +378,9 @@ class MainActivity : Activity() {
         toggle(c, "Předpověď dalšího slova", Prefs.predict(this)) {
             prefs.edit().putBoolean(Prefs.PREDICT, it).apply()
         }
+        toggle(c, "Předpověď z celé věty (čeština)", Prefs.sentenceModel(this)) {
+            prefs.edit().putBoolean(Prefs.SENTENCE_MODEL, it).apply()
+        }
         chips(
             c, "Automatické opravy",
             listOf(
