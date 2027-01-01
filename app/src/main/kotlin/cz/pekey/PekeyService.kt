@@ -1360,11 +1360,11 @@ class PekeyService : InputMethodService() {
             if (boost > 0) score += minOf(DICT_PAIR_MAX, DICT_PAIR_WEIGHT * boost)
             val used = userWords.usageOf(w, lang)
             if (used > 0) score += minOf(USAGE_BONUS_MAX, USAGE_WEIGHT * Math.log(1.0 + used))
-            // vlastní dvojice (po „Karlových“ jsi už vybral „varů“): silné zvýhodnění
+            // vlastní dvojice (po „Karlových“ jsi už vybral „varů“): roste s počtem použití
             val paired = userWords.pairCount(context.prevWord, w, lang)
-            if (paired > 0) score += minOf(PAIR_BONUS_MAX, PAIR_BONUS + Math.log(paired.toDouble()))
+            if (paired > 0) score += minOf(PAIR_BONUS_MAX, PAIR_WEIGHT * Math.log(1.0 + paired))
             val tripled = userWords.tripleCount(context.prev2, context.prevWord, w, lang)
-            if (tripled > 0) score += minOf(TRIPLE_BONUS_MAX, TRIPLE_BONUS + Math.log(tripled.toDouble()))
+            if (tripled > 0) score += minOf(TRIPLE_BONUS_MAX, TRIPLE_WEIGHT * Math.log(1.0 + tripled))
             w to score
         }.sortedByDescending { it.second }.map { it.first }
     }
@@ -1388,9 +1388,9 @@ class PekeyService : InputMethodService() {
             val used = userWords.usageOf(w, lang)
             if (used > 0) score += minOf(TYPED_USAGE_MAX, TYPED_USAGE_WEIGHT * Math.log(1.0 + used))
             val paired = userWords.pairCount(context.prevWord, w, lang)
-            if (paired > 0) score += minOf(TYPED_PAIR_MAX, TYPED_PAIR_BONUS + Math.log(paired.toDouble()))
+            if (paired > 0) score += minOf(TYPED_PAIR_MAX, TYPED_PAIR_WEIGHT * Math.log(1.0 + paired))
             val tripled = userWords.tripleCount(context.prev2, context.prevWord, w, lang)
-            if (tripled > 0) score += minOf(TRIPLE_BONUS_MAX, TRIPLE_BONUS + Math.log(tripled.toDouble()))
+            if (tripled > 0) score += minOf(TYPED_TRIPLE_MAX, TYPED_TRIPLE_WEIGHT * Math.log(1.0 + tripled))
             w to score
         }.sortedByDescending { it.second }.map { it.first }
     }
@@ -1821,22 +1821,29 @@ class PekeyService : InputMethodService() {
         /** Kandidáti gesta před přeřazením (zobrazí se nejlepší tři). */
         const val GESTURE_CANDIDATES = 8
 
-        /**
-         * Bonus gesta za dvojici ze slovníku: WEIGHT × zvýšení pravděpodobnosti (body 0–255),
-         * nejvýš MAX. Simulace (sim9.py, 400 gest z textu mimo slovník),
-         * správných z 8 kandidátů: 252 → 259 (beletrie) a 235 → 244 (noviny); silnější váha
-         * nebo vyšší strop už nepomáhá nebo škodí.
+        /*
+         * Bonusy gesta (skóre tahu je v přirozených logaritmech). Od 1.49 (slabší četnost)
+         * mají kandidáti skóre blízko u sebe: správné slovo vede obvykle jen o 0,5–1,3
+         * (stojan: „moje“ před „miluje“ o 0,6). Bonusy proto jen rozhodují mezi skoro stejně
+         * dobrými tahy a silné jsou jen u toho, co píšeš opakovaně: jedno „je miluje“ už
+         * nepřebije gesto „moje“ (1.51: dvojice dávala +2,5 hned po prvním použití).
          */
-        const val DICT_PAIR_WEIGHT = 0.05
-        const val DICT_PAIR_MAX = 2.0
 
-        /** Bonus gesta za slova, která často píšeš: WEIGHT × ln(1 + počet), nejvýš MAX. */
-        const val USAGE_WEIGHT = 0.4
-        const val USAGE_BONUS_MAX = 1.5
+        /** Dvojice ze slovníku: WEIGHT × zvýšení pravděpodobnosti (body 0–255), nejvýš MAX. */
+        const val DICT_PAIR_WEIGHT = 0.02
+        const val DICT_PAIR_MAX = 0.8
 
-        /** Bonus gesta za vlastní dvojici slov: BONUS + ln(počet), nejvýš MAX. */
-        const val PAIR_BONUS = 2.5
-        const val PAIR_BONUS_MAX = 4.0
+        /** Slova, která často píšeš: WEIGHT × ln(1 + počet), nejvýš MAX. */
+        const val USAGE_WEIGHT = 0.15
+        const val USAGE_BONUS_MAX = 0.6
+
+        /** Vlastní dvojice: WEIGHT × ln(1 + počet), nejvýš MAX (1× 0,35, 5× 0,9, 20× 1,5). */
+        const val PAIR_WEIGHT = 0.5
+        const val PAIR_BONUS_MAX = 1.5
+
+        /** Vlastní trojice: WEIGHT × ln(1 + počet), nejvýš MAX. */
+        const val TRIPLE_WEIGHT = 0.4
+        const val TRIPLE_BONUS_MAX = 1.0
 
         /** Přeřazení návrhů při psaní (body = místa v pořadí slovníku). */
         const val TYPED_USAGE_WEIGHT = 0.9
@@ -1862,8 +1869,6 @@ class PekeyService : InputMethodService() {
         /** Osobní trojice (dvě předchozí slova → slovo) navíc k dvojici. */
         const val PREDICT_TRIPLE_BONUS = 2.0
         const val PREDICT_TRIPLE_LOG = 1.2
-        const val TRIPLE_BONUS = 1.0
-        const val TRIPLE_BONUS_MAX = 2.0
 
         /**
          * Model celé věty: základ je log pravděpodobnosti z modelu, slovo z předpovědi slovníku
@@ -1876,8 +1881,15 @@ class PekeyService : InputMethodService() {
         const val LM_UNKNOWN = -15f
         const val SENTENCE_LOOKBACK = 300
         private val WORD_RE = Regex("[\\p{L}][\\p{L}'’-]*")
-        const val TYPED_PAIR_BONUS = 2.0
-        const val TYPED_PAIR_MAX = 3.5
+        /**
+         * Ťukání (body = místa v pořadí slovníku, 0,6 za místo): vlastní dvojice a trojice
+         * WEIGHT × ln(1 + počet), nejvýš MAX. Dvojice 1× ≈ 1 místo, 5× ≈ 2,5 místa
+         * (1.51: +2,0 hned po prvním použití).
+         */
+        const val TYPED_PAIR_WEIGHT = 0.9
+        const val TYPED_PAIR_MAX = 3.0
+        const val TYPED_TRIPLE_WEIGHT = 0.6
+        const val TYPED_TRIPLE_MAX = 1.5
 
         /** Nejvíc návrhů v rozbalovacím panelu (⌄). */
         const val MAX_MORE = 15
